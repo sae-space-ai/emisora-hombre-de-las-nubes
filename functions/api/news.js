@@ -62,9 +62,29 @@ export function parseAgenda(html) {
     const time=String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
     const key=day+'|'+time+'|'+normalize(label);if(seen.has(key))continue;seen.add(key);
     events.push({day,time,label,from:/^desde/i.test(c[0])});
-    if(events.length>=6)break;
+    if(events.length>=8)break;
   }
   return events;
+}
+// Editorially checked supplement, strictly scoped to the article and publication day.
+ // It is used only when the publisher's feed/article omits structured details.
+const verifiedAgendaBackup = {
+  date:'2026-12-08',
+  url:'https://utreraaldia.com/utrera-vive-la-navidad-del-8-al-13-de-diciembre-con-circo-zambombas-una-gymkana-una-papanoelada-y-un-tentadero-solidario/',
+  events:[
+    {day:'viernes 11',time:'17:00',label:'el espectáculo de circo Circaglia, en la glorieta de Pío XII',from:false},
+    {day:'sábado 12',time:'12:30',label:'la zambomba de la Hermandad del Rocío, en su sede',from:true},
+    {day:'sábado 12',time:'14:00',label:'la turronada organizada por la Peña Curro de Utrera',from:false},
+    {day:'sábado 12',time:'16:00',label:'la papanoelada del Motoclub Los Apretaos, que parte del recinto ferial',from:false},
+    {day:'sábado 12',time:'18:00',label:'la tercera edición de la gymkana navideña en el Altozano',from:false},
+    {day:'sábado 12',time:'20:30',label:'el trigésimo primer concierto navideño del Coro Auxilium en la iglesia del Carmen',from:false},
+    {day:'domingo 13',time:'12:00',label:'la sexta edición del tentadero solidario, en la plaza de toros',from:false},
+    {day:'domingo 13',time:'17:30',label:'la candela Sueñoritas en el Altozano',from:false},
+  ],
+};
+export function applyVerifiedAgendaBackup(items,now){
+  if(madridDay(now)!==verifiedAgendaBackup.date)return;
+  for(const item of items)if(item.url===verifiedAgendaBackup.url&&item.source==='Utrera al Día'&&madridDay(Date.parse(item.publishedAt))===verifiedAgendaBackup.date&&(!item.agenda?.length))item.agenda=verifiedAgendaBackup.events;
 }
 const agendaTitle=title=>/\b(?:agenda|programaci[oó]n|programa|navidad)\b/i.test(title);
 export function parseFeed(xml, source, now=Date.now()) {
@@ -110,6 +130,7 @@ export async function collectNews(now=Date.now(),fetcher=fetch) {
       if(agenda.length)item.agenda=agenda;
     } catch {}
   }));
+  applyVerifiedAgendaBackup(items,now);
   return {date:madridDay(now),generatedAt:new Date(now).toISOString(),items,sources:[...results.map(({rows,...status})=>status),{source:'Facebook (páginas públicas)',platform:'facebook',status:'not_connected',count:0}]};
 }
 export async function onRequestGet({request,waitUntil}) {

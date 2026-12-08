@@ -71,7 +71,7 @@ export function narrateStory(item:NewsItem,index:number):string {
   const attribution=item.platform==='youtube' ? `${item.source} ha publicado hoy un vídeo con este titular: ${title}` : `Según informa ${item.source}: ${title}`;
   const detail=summary&&!sameTitle ? `${item.platform==='youtube'?'De acuerdo con la descripción facilitada por el canal':'El medio aporta estos detalles'}: ${ends(summary)}` : '';
   const related=item.relatedSources?.length ? 'También figura información relacionada en '+[...new Set(item.relatedSources.map(r=>r.source))].join(', ')+'.' : '';
-  const agenda=item.agenda?.filter(e=>/^(?:lunes|martes|miércoles|miercoles|jueves|viernes|sábado|sabado|domingo) [1-9][0-9]?$/.test(e.day)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time)&&e.label?.trim()).slice(0,6)||[];
+  const agenda=item.agenda?.filter(e=>/^(?:lunes|martes|miércoles|miercoles|jueves|viernes|sábado|sabado|domingo) [1-9][0-9]?$/.test(e.day)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time)&&e.label?.trim()).slice(0,8)||[];
   const bySource=new Map<string,AgendaDetail[]>();
   for(const e of agenda){const source=e.source||item.source;bySource.set(source,[...(bySource.get(source)||[]),e]);}
   const schedule=[...bySource].map(([source,events])=>{

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {parseFeed, deduplicate, SOURCES, madridDay, parseAgenda} from '../functions/api/news.js';
+import {parseFeed, deduplicate, SOURCES, madridDay, parseAgenda, applyVerifiedAgendaBackup} from '../functions/api/news.js';
 const module = {exports:{}};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/lib/continuousAudio.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{module,exports:module.exports,Date,setTimeout,clearTimeout,setInterval,clearInterval});
 const {ContinuousAudio}=module.exports;
@@ -54,3 +54,8 @@ const agendaScript=narrateStory({...newsFixture,title:'Programación de Navidad 
 assert.ok(agendaScript.includes('viernes 11'));assert.ok(agendaScript.includes('17:00'));assert.ok(agendaScript.includes('Utrera Digital'));assert.ok(agendaScript.includes('sábado 12'));
 assert.equal(parseAgenda('<p>12:30 horas: actividad sin día</p>').length,0);
 console.log('PASS: extract explicit dates and times, reject invalid/ambiguous times, attribute factual agenda in narration');
+
+const fallbackNews={url:'https://utreraaldia.com/utrera-vive-la-navidad-del-8-al-13-de-diciembre-con-circo-zambombas-una-gymkana-una-papanoelada-y-un-tentadero-solidario/',source:'Utrera al Día',publishedAt:'2026-12-08T08:01:00Z'};
+const backup=[{...fallbackNews}]; applyVerifiedAgendaBackup(backup,Date.parse('2026-12-08T10:00:00Z'));assert.equal(backup[0].agenda.length,8);
+const expired=[{...fallbackNews}];applyVerifiedAgendaBackup(expired,Date.parse('2026-12-09T10:00:00Z'));assert.equal(expired[0].agenda,undefined);
+console.log('PASS: checked agenda backup is bound to the exact article and Madrid publication date');
