@@ -14,6 +14,7 @@ type Bulletin = ReturnType<typeof buildLocalBulletin>;
 type SourceHealth = {source: string; platform: string; status: string; count: number};
 import {
   fetchAllArtistTracks,
+  fetchTracksPage,
   getArtistProfile,
   buildCatalog,
   AudiusTrack,
@@ -129,26 +130,18 @@ function App() {
           setLoadingMessage('Actualizando catálogo...');
           refreshCatalogInBackground(cached);
         } else {
-          // Carga completa desde Audius
-          setLoadingMessage('Obteniendo perfil del artista...');
-          setLoadingProgress(10);
-          const artist = await getArtistProfile();
-
-          setLoadingMessage('Ingestando catálogo completo...');
+          // Start with the first page; a large catalogue must not block listening.
+          setLoadingMessage('Cargando las primeras pistas de Audius...');
           setLoadingProgress(20);
-          const tracks = await fetchAllArtistTracks((loaded) => {
-            setLoadingProgress(20 + Math.min(60, (loaded / 500) * 60));
-          });
-
-          setLoadingMessage('Clasificando y catalogando...');
-          setLoadingProgress(85);
+          const [artist, tracks] = await Promise.all([getArtistProfile(), fetchTracksPage()]);
+          if (!tracks.length) throw Error('Audius no ha devuelto pistas disponibles');
           const fullCatalog = buildCatalog(artist, tracks);
-
-          // Guardar en caché
           saveCatalog(fullCatalog);
           store.setCatalog(fullCatalog.tracks, fullCatalog.albums);
           catalogRef.current = fullCatalog.tracks;
           albumsRef.current = fullCatalog.albums;
+          // Refresh independently; the current playlist is never replaced mid-song.
+          void refreshCatalogInBackground(fullCatalog);
           setLoadingProgress(95);
         }
 
@@ -171,7 +164,8 @@ function App() {
       } catch (err) {
         console.error('[App] Error loading catalog:', err);
         logError('Error al cargar catálogo', err);
-        setLoadingMessage('Error al cargar. Recarga la página.');
+        setLoadingMessage('No se pudo conectar con Audius. Reintentando…');
+        setTimeout(() => void loadCatalogData(), 5000);
       }
     }
 

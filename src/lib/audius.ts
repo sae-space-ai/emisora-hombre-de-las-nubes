@@ -146,7 +146,7 @@ export const ALBUM_DEFINITIONS: Album[] = [
 export async function getArtistProfile(): Promise<AudiusUser | null> {
   try {
     const url = `${API_BASE}/users/handle/${ARTIST_HANDLE}?app_name=${encodeURIComponent(APP_NAME)}&api_key=${AUDIUS_API_KEY}`;
-    const res = await fetch(url);
+    const res = await fetch(url, {signal: AbortSignal.timeout(12000)});
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     return json.data || null;
@@ -165,7 +165,7 @@ export async function fetchTracksPage(
 ): Promise<AudiusTrack[]> {
   try {
     const url = `${API_BASE}/users/handle/${ARTIST_HANDLE}/tracks?limit=${limit}&offset=${offset}&app_name=${encodeURIComponent(APP_NAME)}&api_key=${AUDIUS_API_KEY}`;
-    const res = await fetch(url);
+    const res = await fetch(url, {signal: AbortSignal.timeout(12000)});
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     return json.data || [];
@@ -186,16 +186,19 @@ export async function fetchAllArtistTracks(
   let offset = 0;
   let hasMore = true;
   let pageNum = 1;
+  const seen = new Set<string>();
 
   console.log('[Audius] 🚀 Iniciando ingesta completa del catálogo...');
 
   while (hasMore) {
     const tracks = await fetchTracksPage(PAGE_SIZE, offset);
-    allTracks = [...allTracks, ...tracks];
+    const unique = tracks.filter(t => t.id && !seen.has(t.id));
+    unique.forEach(t => seen.add(t.id));
+    allTracks = [...allTracks, ...unique];
 
     onProgress?.(allTracks.length, -1); // Total desconocido hasta el final
 
-    if (tracks.length < PAGE_SIZE) {
+    if (tracks.length < PAGE_SIZE || unique.length === 0 || pageNum >= 500) {
       hasMore = false;
       console.log(`[Audius] ✅ Ingesta completa. Total: ${allTracks.length} pistas en ${pageNum} páginas`);
     } else {
@@ -215,7 +218,7 @@ export async function fetchAllArtistTracks(
 export async function fetchArtistPlaylists(userId: string): Promise<any[]> {
   try {
     const url = `${API_BASE}/users/${userId}/playlists?app_name=${encodeURIComponent(APP_NAME)}&api_key=${AUDIUS_API_KEY}`;
-    const res = await fetch(url);
+    const res = await fetch(url, {signal: AbortSignal.timeout(12000)});
     if (!res.ok) return [];
     const json = await res.json();
     return json.data || [];
