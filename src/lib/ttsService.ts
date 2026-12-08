@@ -53,7 +53,8 @@ function loadVoices(): void {
 
   // Buscar voz en español (priorizar España)
   spanishVoice = 
-    voices.find(v => v.lang === 'es-ES' && v.name.toLowerCase().includes('female')) ||
+    voices.find(v => v.lang.startsWith('es') && /sevill|andaluz|andaluc/i.test(v.name) && /female|mujer|femenin/i.test(v.name)) ||
+    voices.find(v => v.lang === 'es-ES' && /elvira|helena|laura|monica|mónica|female|mujer|femenin/i.test(v.name)) ||
     voices.find(v => v.lang === 'es-ES') ||
     voices.find(v => v.lang.startsWith('es-')) ||
     voices.find(v => v.lang === 'es') ||
@@ -153,8 +154,8 @@ export function speakAd(
   // Crear utterance
   const utterance = new SpeechSynthesisUtterance(script);
   utterance.lang = 'es-ES';
-  utterance.rate = 1.0;
-  utterance.pitch = 1.0;
+  utterance.rate = 0.94;
+  utterance.pitch = 1.02;
   utterance.volume = 1.0;
 
   // Usar voz española si está disponible
