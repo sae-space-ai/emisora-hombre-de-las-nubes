@@ -2,6 +2,12 @@ import { XMLParser } from 'fast-xml-parser';
 
 // Only explicit public editorial sources; social posts are not treated as independently confirmed facts.
 export const SOURCES = [
+  { name: 'El Pespunte - Utrera', url: 'https://www.elpespunte.es/rss/utrera/', platform: 'web', local: true, municipality: 'Utrera' },
+  { name: 'El Pespunte - Los Palacios y Villafranca', url: 'https://www.elpespunte.es/rss/palacios-villafranca/', platform: 'web', local: true, municipality: 'Los Palacios y Villafranca' },
+  { name: 'El Pespunte - El Coronil', url: 'https://www.elpespunte.es/rss/el-coronil/', platform: 'web', local: true, municipality: 'El Coronil' },
+  { name: 'El Pespunte - Los Molares', url: 'https://www.elpespunte.es/rss/los-molares/', platform: 'web', local: true, municipality: 'Los Molares' },
+  { name: 'El Pespunte - El Palmar de Troya', url: 'https://www.elpespunte.es/rss/el-palmar-de-troya/', platform: 'web', local: true, municipality: 'El Palmar de Troya' },
+  { name: 'El Pespunte - Las Cabezas de San Juan', url: 'https://www.elpespunte.es/rss/cabezas-san-juan/', platform: 'web', local: true, municipality: 'Las Cabezas de San Juan' },
   { name: 'Utrera Digital', url: 'https://www.utreradigital.com/web/feed/', platform: 'web', local: true },
   { name: 'Utrera al Día', url: 'https://utreraaldia.com/feed/', platform: 'web', local: true },
   { name: 'UTRERAWeb (YouTube)', url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UC6bbe94H2ah1prRP_4rlO7g', platform: 'youtube', local: true },
@@ -92,12 +98,12 @@ export function parseFeed(xml, source, now=Date.now()) {
   const doc=parser.parse(xml);const entries=arr(doc?.rss?.channel?.item ?? doc?.feed?.entry);
   return entries.flatMap(row=>{
     const publishedAt=Date.parse(str(row.pubDate ?? row.published));
-    if(!Number.isFinite(publishedAt)||publishedAt>now||madridDay(publishedAt)!==madridDay(now))return [];
+    if(!Number.isFinite(publishedAt)||publishedAt>now||publishedAt<now-7*86400000)return [];
     const title=text(row.title);const raw=source.platform==='youtube'?row['media:group']?.['media:description']:row.description;const summary=excerpt(text(raw));
     const agenda=source.platform==='web'&&agendaTitle(title)?parseAgenda(str(row['content:encoded'])||str(raw)):[];
     const url=source.platform==='youtube'?str(arr(row.link).find(x=>x?.['@_rel']==='alternate')?.['@_href']):str(row.link);
     const place=municipality(title,summary,source.local,source.municipality);
-    if(!title||!place||!validUrl(url,source))return [];
+    if(!title||!place||!validUrl(url,source)||!summary)return [];
     // For a video without an editorial description, report only that it was published.
     return [{title,summary:summary|| (source.platform==='youtube'?'El canal ha publicado este vídeo hoy. Su contenido completo se puede consultar en el enlace de la fuente.':'El medio ha publicado esta información hoy; puede consultarse en su enlace.'),source:source.name,url,publishedAt:new Date(publishedAt).toISOString(),municipality:place,platform:source.platform,verified:true,storyId:url,...(agenda.length?{agenda}:{})}];
   });

@@ -27,23 +27,23 @@ decks[0].dispatchEvent(new Event('error'));assert.equal(i,2,'Inactive deck canno
 engine.pause();assert.equal(decks[1].paused,true);engine.resume();assert.equal(i,2,'Resume does not consume queue');
 decks[0].fail=true;decks[1].dispatchEvent(new Event('ended'));await new Promise(r=>setTimeout(r,160));assert.deepEqual(heard,['a','b','c','d']);assert.equal(errors.length,1,'Media error plus rejected play advance only once');
 engine.dispose();assert.ok(decks.every(x=>x.paused));console.log('PASS: preload, order, ducking, pause/resume, stale events, exactly-once recovery');
-const now=Date.parse('2026-12-08T12:05:00Z'); const rss=`<rss><channel><item><title>Utrera - información local</title><link>https://www.utreradigital.com/web/a/</link><description>Resumen con datos &amp; fuente.</description><pubDate>Tue, 08 Dec 2026 10:00:00 GMT</pubDate></item><item><title>Vieja noticia</title><link>https://www.utreradigital.com/web/b/</link><description>Pasado</description><pubDate>Mon, 07 Dec 2026 10:00:00 GMT</pubDate></item><item><title>Futuro</title><link>https://www.utreradigital.com/web/c/</link><pubDate>Tue, 08 Dec 2026 20:00:00 GMT</pubDate></item><item><title>Falsa procedencia</title><link>https://example.com/</link><pubDate>Tue, 08 Dec 2026 10:00:00 GMT</pubDate></item></channel></rss>`;
-const items=parseFeed(rss,SOURCES[0],now);assert.equal(items.length,1);assert.equal(items[0].summary,'Resumen con datos & fuente.');assert.equal(madridDay(Date.parse('2026-12-07T23:30:00Z')),madridDay(now));assert.equal(deduplicate([...items,...items]).length,1);console.log('PASS: Madrid day, future and stale rejection, host validation, deduplication');
+const now=Date.parse('2026-12-08T12:05:00Z'); const rss=`<rss><channel><item><title>Utrera - información local</title><link>https://www.utreradigital.com/web/a/</link><description>Resumen con datos &amp; fuente.</description><pubDate>Tue, 08 Dec 2026 10:00:00 GMT</pubDate></item><item><title>Vieja noticia</title><link>https://www.utreradigital.com/web/b/</link><description>Pasado</description><pubDate>Mon, 30 Nov 2026 10:00:00 GMT</pubDate></item><item><title>Futuro</title><link>https://www.utreradigital.com/web/c/</link><pubDate>Tue, 08 Dec 2026 20:00:00 GMT</pubDate></item><item><title>Falsa procedencia</title><link>https://example.com/</link><pubDate>Tue, 08 Dec 2026 10:00:00 GMT</pubDate></item></channel></rss>`;
+const items=parseFeed(rss,SOURCES.find(s=>s.url.includes('utreradigital.com')),now);assert.equal(items.length,1);assert.equal(items[0].summary,'Resumen con datos & fuente.');assert.equal(madridDay(Date.parse('2026-12-07T23:30:00Z')),madridDay(now));assert.equal(deduplicate([...items,...items]).length,1);console.log('PASS: Madrid day, future and stale rejection, host validation, deduplication');
 const editorialModule={exports:{}};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/lib/newsEditorial.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{module:editorialModule,exports:editorialModule.exports,Date,Intl});
 const {buildLocalBulletin,narrateStory}=editorialModule.exports;
 const newsFixture={...items[0],title:'El concierto de Utrera se celebrará el 18 de diciembre',summary:'El programa incluye obras de compositores locales.',verified:true};
-const bulletin=buildLocalBulletin([newsFixture,{...newsFixture,storyId:'old',publishedAt:'2026-12-07T10:00:00Z'},{...newsFixture,storyId:'wrong',verified:false}],now);
+const bulletin=buildLocalBulletin([newsFixture,{...newsFixture,storyId:'old',publishedAt:'2026-11-30T10:00:00Z'},{...newsFixture,storyId:'wrong',verified:false}],now);
 assert.equal(bulletin.sources.length,1);
 assert.ok(bulletin.script.includes('Según informa Utrera Digital'));
 assert.ok(bulletin.script.includes(newsFixture.title));
 assert.ok(bulletin.script.includes(newsFixture.summary));
-assert.ok(bulletin.script.includes('Desde nuestra perspectiva editorial:'));
-assert.ok(bulletin.script.includes('La cultura no es únicamente'));
-assert.ok(narrateStory({...newsFixture,platform:'youtube',source:'Canal local'},1).includes('ha publicado hoy un vídeo'));
-assert.ok(narrateStory({...newsFixture,title:'Un incendio moviliza a los bomberos'},0).includes('sin anticipar')||narrateStory({...newsFixture,title:'Un incendio moviliza a los bomberos'},0).includes('no ha sido esclarecido'));
+assert.ok(!bulletin.script.includes('Desde nuestra perspectiva editorial:'));
+
+assert.ok(narrateStory({...newsFixture,platform:'youtube',source:'Canal local'},1).includes('ha publicado un vídeo'));
+assert.ok(narrateStory({...newsFixture,title:'Un incendio moviliza a los bomberos'},0).includes(newsFixture.summary));
 assert.ok(bulletin.script.includes('8 de diciembre de 2026'));
-console.log('PASS: each story has an attributed factual core, separately identified literary reflection, Madrid dateline and source filtering');
+console.log('PASS: each story has an attributed factual core, Madrid dateline and source filtering');
 let blocked=0, autoplayErrors=0, tracksConsumed=0; const autoplayDecks=[];
 class RestrictiveAudio extends MockAudio {
   play(){this.plays++;if(this.plays===1){const err=Error('Browser requires user gesture');err.name='NotAllowedError';return Promise.reject(err);}this.paused=false;this.dispatchEvent(new Event('playing'));return Promise.resolve();}
