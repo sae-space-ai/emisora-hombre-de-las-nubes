@@ -12,9 +12,10 @@ interface RadioPlayerProps {
   audioRef: React.RefObject<HTMLAudioElement>;
   onStartStation: () => void;
   onAdvance: () => void;
+  onPlayPause: () => void;
 }
 
-export default function RadioPlayer({ audioRef, onStartStation, onAdvance }: RadioPlayerProps) {
+export default function RadioPlayer({ audioRef, onStartStation, onAdvance, onPlayPause }: RadioPlayerProps) {
   const {
     isCatalogLoaded,
     currentTrack,
@@ -29,38 +30,6 @@ export default function RadioPlayer({ audioRef, onStartStation, onAdvance }: Rad
     currentAd,
     isPlayingAd,
   } = useRadioStore();
-
-  // Las cuñas las controla exclusivamente App.onTimeUpdate.
-
-  // ========================================================================
-  // CONTROL DE VOLUMEN
-  // ========================================================================
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (audio) {
-      audio.volume = isMuted ? 0 : volume * (isPlayingAd ? 0.18 : 1);
-    }
-  }, [volume, isMuted, isPlayingAd, audioRef]);
-
-  // ========================================================================
-  // PLAY/PAUSE
-  // ========================================================================
-  const handlePlayPause = async () => {
-    const audio = audioRef.current;
-    if (!audio || !currentTrack || isPlayingAd) return;
-
-    if (isPlaying) {
-      audio.pause();
-      setIsPlaying(false);
-    } else {
-      try {
-        await audio.play();
-        setIsPlaying(true);
-      } catch (err) {
-        console.error('[RadioPlayer] ❌ Error al reproducir:', err);
-      }
-    }
-  };
 
   // ========================================================================
   // RENDER: PANTALLA DE INICIO
@@ -127,7 +96,7 @@ export default function RadioPlayer({ audioRef, onStartStation, onAdvance }: Rad
 
         {/* Play/Pause */}
         <button
-          onClick={handlePlayPause}
+          onClick={onPlayPause}
           disabled={!currentTrack || isPlayingAd}
           className="p-5 md:p-6 rounded-full bg-gradient-to-br from-purple-500 to-indigo-600 hover:from-purple-400 hover:to-indigo-500 transition-all shadow-lg shadow-purple-500/30 transform hover:scale-105 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
           title={isPlaying ? 'Pausar' : 'Reproducir'}

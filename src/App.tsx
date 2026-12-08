@@ -7,6 +7,11 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { ContinuousAudio } from './lib/continuousAudio';
+import { getStreamUrl } from './lib/audius';
+import { buildLocalBulletin, NEWS_INTERVAL_MS, NEWS_MIN_SECONDS, type NewsItem } from './lib/newsEditorial';
+type Bulletin = ReturnType<typeof buildLocalBulletin>;
+type SourceHealth = {source: string; platform: string; status: string; count: number};
 import {
   fetchAllArtistTracks,
   getArtistProfile,
@@ -24,7 +29,7 @@ import {
   ScheduleBlock,
 } from './lib/scheduler';
 import { initTTS, speak, speakStationID, stopSpeaking, isTTSAvailable } from './lib/tts';
-import { initTTSSystem, unlockTTS, speakAd, stopTTS } from './lib/ttsService';
+import { initTTSSystem, unlockTTS, speakAd, speakBulletin, stopTTS } from './lib/ttsService';
 import { adScheduler } from './lib/adScheduler';
 import { AD_INTERVAL_SECONDS, AD_SPOT_DURATION_MS, AD_SPOT_WATCHDOG_MS, nextAdMark, isAdDue } from './lib/adTiming';
 import { useRadioStore } from './store/useRadioStore';
@@ -40,7 +45,7 @@ import PlaylistQueue from './components/PlaylistQueue';
 // ============================================================================
 // TIMEOUT DE SEGURIDAD (FASE 4.3): 10 segundos
 // ============================================================================
-const STREAM_TIMEOUT_MS = 10000;
+
 
 function App() {
   // Estado local
@@ -72,14 +77,22 @@ function App() {
   } = store;
 
   // Refs
-  const audioRef = useRef<HTMLAudioElement>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const engineRef = useRef<ContinuousAudio | null>(null);
+  const newsActiveRef = useRef(false);
+  const duckActiveRef = useRef(false);
+  const newsPendingRef = useRef<Bulletin | null>(null);
+  const newsStopRef = useRef<(() => void) | null>(null);
+  const adStopRef = useRef<(() => void) | null>(null);
+  const [news, setNews] = useState<Bulletin | null>(null);
+  const [newsStatus, setNewsStatus] = useState('En espera del primer informativo');
+  const [newsSources, setNewsSources] = useState<SourceHealth[]>([]);
+  const [newsPlaying, setNewsPlaying] = useState(false);
   const ttsEnabledRef = useRef(ttsEnabled);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const catalogRef = useRef<AudiusTrack[]>([]);
   const albumsRef = useRef<Album[]>([]);
   const nextAdAtRef = useRef(AD_INTERVAL_SECONDS);
   const startedRef = useRef(false);
-  const previousTrackRef = useRef<string | null>(null);
   const adActiveRef = useRef(false);
   const adTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const adWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -196,11 +209,8 @@ function App() {
         logSystem(`Cambio de bloque: → ${block.name}`);
         store.regenerateQueue();
 
-        // TTS de cambio de bloque
-        if (ttsEnabledRef.current && isTTSAvailable()) {
-          const msg = getBlockChangeMessage(block.name);
-          speak(msg, { rate: 0.85 });
-        }
+        // Programación nueva: precargar sin cancelar la voz ni la pista activa.
+        engineRef.current?.preload();
       }
       setLastBlockName(block.name);
     }, 60000);
@@ -211,79 +221,36 @@ function App() {
   // ========================================================================
   // FASE 4: MOTOR DE REPRODUCCIÓN - SIGUIENTE ITEM
   // ========================================================================
-  const handleAdvance = useCallback(async () => {
-    // Limpiar timeout de seguridad
-    if (timeoutRef.current) {
-      clearTimeout(timeoutRef.current);
-      timeoutRef.current = null;
+  const handleAdvance = useCallback(() => engineRef.current?.advance(), []);
+  const peekTrack = () => {
+    const state = useRadioStore.getState();
+    const item = state.queue.slice(state.currentIndex + 1).find(x => x.type === 'track');
+    return item?.type === 'track' ? {id: item.track.id, url: getStreamUrl(item.track.id)} : null;
+  };
+  const takeTrack = () => {
+    const state = useRadioStore.getState();
+    if (state.currentTrack) state.markTrackPlayed(state.currentTrack.id);
+    for (let i = 0; i < Math.max(20, state.queue.length + 3); i++) {
+      const item = useRadioStore.getState().advanceToNext();
+      if (!item) return null;
+      if (item.type === 'track') return {id: item.track.id, url: getStreamUrl(item.track.id)};
     }
-
-    // Usar siempre el estado actual, no la instantánea del último render.
-    const stateBeforeAdvance = useRadioStore.getState();
-    if (stateBeforeAdvance.currentTrack?.id === previousTrackRef.current) {
-      stateBeforeAdvance.markTrackPlayed(previousTrackRef.current!);
-      previousTrackRef.current = null;
-    }
-    if (stateBeforeAdvance.isTTSPlaying) stateBeforeAdvance.incrementTTSCount();
-
-    // Avanzar al siguiente item
-    const nextItem = useRadioStore.getState().advanceToNext();
-    if (!nextItem) {
-      logError('No se pudo obtener siguiente item');
-      return;
-    }
-
-    // Procesar el siguiente item
-    if (nextItem.type === 'tts') {
-      // Avoid silent gaps from standalone station announcements.
-      setTimeout(() => handleAdvance(), 0);
-    } else if (nextItem.type === 'ad') {
-      // Compatibilidad con colas antiguas; los anuncios ahora solo son por tiempo.
-      setTimeout(() => handleAdvance(), 0);
-    } else if (nextItem.type === 'track') {
-      nextAdAtRef.current = AD_INTERVAL_SECONDS;
-      // Siguiente es track
-      // TTS de transición antes de la pista
-      // Station announcements must not delay music playback.
-
-      useRadioStore.getState().setCurrentTrack(nextItem.track);
-      const updatedState = useRadioStore.getState();
-      const audio = audioRef.current;
-      if (audio) {
-        // Crucial: `store.streamUrl` era obsoleta tras setCurrentTrack.
-        if (!updatedState.streamUrl) {
-          logError('La canción no tiene URL válida');
-          setTimeout(() => handleAdvance(), 1000);
-          return;
-        }
-        previousTrackRef.current = nextItem.track.id;
-        audio.src = updatedState.streamUrl;
-        audio.volume = updatedState.isMuted ? 0 : updatedState.volume * (adActiveRef.current ? 0.18 : 1);
-        try {
-          await audio.play();
-          useRadioStore.getState().setIsPlaying(true);
-          startStreamTimeout();
-        } catch (err) {
-          logError('Error al reproducir audio de Audius', err);
-          if (err instanceof DOMException && err.name === 'NotAllowedError') {
-            useRadioStore.getState().setIsPlaying(false);
-            useRadioStore.getState().setError('El navegador bloqueó el sonido. Pulsa Reproducir.');
-          } else {
-            setTimeout(() => handleAdvance(), 1000);
-          }
-        }
-      }
-    }
-  }, [currentTrack, isTTSPlaying, tracksPlayedCount]); // eslint-disable-line react-hooks/exhaustive-deps
-
+    return null;
+  };
+  const updateMusicVolume = () => {
+    const state = useRadioStore.getState();
+    engineRef.current?.setVolume(state.isMuted ? 0 : state.volume, duckActiveRef.current);
+  };
   // ========================================================================
   // UNA CUÑA DE AL MENOS 15 SEGUNDOS CADA 10 SEGUNDOS DE MÚSICA REAL
   // ========================================================================
-  const handleMusicTimeUpdate = () => {
-    const audio = audioRef.current;
+  const handleMusicTimeUpdate = (audio: HTMLAudioElement) => {
     const state = useRadioStore.getState();
+    if (newsPendingRef.current && !adActiveRef.current && !newsActiveRef.current && ttsEnabledRef.current && !state.isMuted) {
+      startNews(); return;
+    }
     if (!audio || !state.currentTrack || audio.seeking || audio.readyState < 2 ||
-        !isAdDue(audio.currentTime, nextAdAtRef.current, !audio.paused, adActiveRef.current, state.adsEnabled)) return;
+        !isAdDue(audio.currentTime, nextAdAtRef.current, !audio.paused, adActiveRef.current || newsActiveRef.current, state.adsEnabled && !state.isMuted)) return;
 
     // El siguiente disparo se programa después de otros diez segundos de canción.
     // Nunca se insertan varias cuñas simultáneas ni anuncios de cola.
@@ -293,7 +260,6 @@ function App() {
 
     const generation = ++adGenerationRef.current;
     adActiveRef.current = true;
-    audio.volume = state.isMuted ? 0 : state.volume * 0.18; // Ducking: la música continúa
     state.setCurrentAd(advertiser);
     state.setIsPlayingAd(true);
     state.incrementAdPlayCount();
@@ -302,6 +268,8 @@ function App() {
     const finish = () => {
       if (!adActiveRef.current || adGenerationRef.current !== generation) return;
       adActiveRef.current = false;
+      duckActiveRef.current = false;
+      adStopRef.current = null;
       if (adTimerRef.current) clearTimeout(adTimerRef.current);
       if (adWatchdogRef.current) clearTimeout(adWatchdogRef.current);
       adTimerRef.current = null;
@@ -309,10 +277,12 @@ function App() {
       const latest = useRadioStore.getState();
       latest.setIsPlayingAd(false);
       latest.setCurrentAd(null);
-      nextAdAtRef.current = audio.currentTime + AD_INTERVAL_SECONDS;
-      audio.volume = latest.isMuted ? 0 : latest.volume;
+      nextAdAtRef.current = (audioRef.current?.currentTime ?? 0) + AD_INTERVAL_SECONDS;
+      updateMusicVolume();
       logSystem('Cuña terminada: volumen musical restaurado sin interrupción');
     };
+
+    adStopRef.current = () => { finish(); stopTTS(); };
 
     // La cuña debe durar AL MENOS 15 segundos. La canción solo se reanuda
     // cuando han transcurrido 15 segundos Y la voz ha terminado realmente.
@@ -339,64 +309,87 @@ function App() {
       advertiser.adScript,
       () => {
         voiceFinished = true;
+        duckActiveRef.current = false; updateMusicVolume();
         finishIfReady();
       },
       (error) => {
         logError('Fallo en la locución informativa: ' + error);
         voiceFinished = true;
-        finishIfReady(); // Nunca salta antes del mínimo de 15 segundos.
-      }
+        finish(); // Si la voz falla, no dejar la música atenuada.
+      },
+      {volume: state.volume, onStart: () => { if(adActiveRef.current && adGenerationRef.current === generation) { duckActiveRef.current = true; updateMusicVolume(); } }}
     );
   };
 
-  // ========================================================================
-  // FASE 4.3: TIMEOUT DE SEGURIDAD (10 segundos)
-  // ========================================================================
-  const startStreamTimeout = useCallback(() => {
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-
-    timeoutRef.current = setTimeout(() => {
-      const audio = audioRef.current;
-      if (audio && audio.readyState < 2) {
-        // No ha cargado suficiente - saltar
-        logError('Timeout de stream (10s). Saltando pista.');
-        store.incrementErrorCount();
-        audio.pause();
-        handleAdvance();
-      }
-    }, STREAM_TIMEOUT_MS);
-  }, [handleAdvance]);
-
-  // Monitor buffering interruptions after playback has already started.
-  const bufferingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clearBufferingTimer = () => {
-    if (bufferingTimerRef.current !== null) clearTimeout(bufferingTimerRef.current);
-    bufferingTimerRef.current = null;
-  };
-  const monitorBuffering = () => {
-    const audio = audioRef.current;
-    if (!audio || audio.paused || audio.ended || audio.seeking || bufferingTimerRef.current !== null) return;
-    const source = audio.src;
-    const position = audio.currentTime;
-    bufferingTimerRef.current = setTimeout(() => {
-      bufferingTimerRef.current = null;
-      if (audio.src !== source || audio.paused || audio.ended || audio.seeking || audio.currentTime > position + 0.25) return;
-      logError('Interrupción persistente del stream: recuperación automática');
-      useRadioStore.getState().incrementErrorCount();
-      void handleAdvance();
-    }, 8000);
-  };
-
-  // Cancelar timeout cuando empieza a sonar
+  function startNews() {
+    const pending = newsPendingRef.current;
+    if (!pending || adActiveRef.current || newsActiveRef.current) return;
+    newsPendingRef.current = null;
+    if (!pending.sources.length) return;
+    const state = useRadioStore.getState();
+    if (state.isMuted || !ttsEnabledRef.current || !state.isPlaying) return;
+    newsActiveRef.current = true;
+    setNewsPlaying(true);
+    setNewsStatus('Informativo en antena');
+    const script = pending.meetsMinimum ? pending.script : pending.script.replace('Hasta aquí nuestro informativo.', 'Estas son las noticias verificables disponibles en esta edición. Continuamos con música.');
+    const finish = (ok: boolean, seconds: number) => {
+      if (!newsActiveRef.current) return;
+      newsActiveRef.current = false; duckActiveRef.current = false; newsStopRef.current = null;
+      setNewsPlaying(false); updateMusicVolume();
+      nextAdAtRef.current = (audioRef.current?.currentTime ?? 0) + AD_INTERVAL_SECONDS;
+      setNewsStatus(!ok ? 'Locución interrumpida; música restaurada' : seconds >= NEWS_MIN_SECONDS ? 'Emitido · '+Math.floor(seconds/60)+' min '+seconds%60+' s' : 'Edición breve · '+Math.floor(seconds/60)+' min '+seconds%60+' s; no se añade relleno');
+    };
+    const stop = speakBulletin(script, () => { if(newsActiveRef.current){duckActiveRef.current=true;updateMusicVolume();} }, finish, state.volume);
+    if(newsActiveRef.current) newsStopRef.current = stop;
+  }
   useEffect(() => {
-    if (isPlaying && audioRef.current && audioRef.current.readyState >= 2) {
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-        timeoutRef.current = null;
-      }
+    let lastSlot = -1; let busy = false; let disposed = false; let controller: AbortController | null = null;
+    async function tick() {
+      const slot = Math.floor(Date.now()/NEWS_INTERVAL_MS);
+      if(!startedRef.current || busy || lastSlot===slot) return;
+      busy=true;lastSlot=slot;controller=new AbortController();const timeout=setTimeout(()=>controller?.abort(),12000);
+      try {
+        const response=await fetch('/api/news',{signal:controller.signal,cache:'no-store'});
+        if(!response.ok)throw Error('HTTP '+response.status);
+        const payload = await response.json() as {items:NewsItem[];sources:SourceHealth[]};
+        if(disposed)return;
+        const bulletin=buildLocalBulletin(payload.items,Date.now(),145);
+        setNews(bulletin);setNewsSources(payload.sources);
+        newsPendingRef.current = bulletin.sources.length && ttsEnabledRef.current ? bulletin : null;
+        if(!newsActiveRef.current)setNewsStatus(bulletin.status==='empty'?'No hay noticias locales de hoy verificables':bulletin.meetsMinimum?'Informativo preparado para emisión':'Edición breve: fuentes insuficientes para cinco minutos');
+      } catch { if(!disposed){setNewsStatus('Fuentes no disponibles; la música continúa');newsPendingRef.current=null;} }
+      finally{clearTimeout(timeout);busy=false;}
     }
-  }, [isPlaying]);
-
+    const timer=setInterval(()=>void tick(),3000);
+    return ()=>{disposed=true;clearInterval(timer);controller?.abort();newsPendingRef.current=null;newsStopRef.current?.();};
+  },[]);
+  useEffect(() => {
+    if(!ttsEnabled){newsPendingRef.current=null;newsStopRef.current?.();}
+    if(store.isMuted){newsStopRef.current?.();adStopRef.current?.();}
+  },[ttsEnabled,store.isMuted]);
+  // The deck owns playback state, recovery, and preloading.
+  useEffect(() => {
+    const engine = new ContinuousAudio({
+      peek: peekTrack, take: takeTrack,
+      onTrack: track => {
+        audioRef.current = engine.audio;
+        nextAdAtRef.current = AD_INTERVAL_SECONDS;
+        const state = useRadioStore.getState();
+        const item = state.queue[state.currentIndex];
+        if (item?.type === 'track' && item.track.id === track.id) state.setCurrentTrack(item.track);
+        state.setIsPlaying(false);
+        updateMusicVolume();
+      },
+      onPlaying: playing => {const state=useRadioStore.getState();state.setIsPlaying(playing);if(playing&&state.error)state.setError(null);},
+      onError: message => { const state = useRadioStore.getState(); state.incrementErrorCount(); state.setError(message); },
+      onTime: handleMusicTimeUpdate,
+      onSeek: audio => { if (!adActiveRef.current) nextAdAtRef.current = nextAdMark(audio.currentTime); },
+    });
+    engineRef.current = engine;
+    updateMusicVolume();
+    return () => {engine.dispose(); engineRef.current = null; audioRef.current = null;};
+  }, []);
+  useEffect(() => { updateMusicVolume(); }, [store.volume, store.isMuted]);
   // ========================================================================
   // INICIAR EMISORA (requiere interacción del usuario para autoplay)
   // ========================================================================
@@ -419,7 +412,7 @@ function App() {
     store.setQueue(initialQueue);
 
     // Iniciar audio sin esperar una locución potencialmente bloqueada.
-    void handleAdvance();
+    engineRef.current?.start();
     void unlockTTS().catch(err => logError('No pudo desbloquearse TTS', err));
   }, [isCatalogLoaded, handleAdvance]);
 
@@ -439,10 +432,8 @@ function App() {
   // ========================================================================
   useEffect(() => {
     return () => {
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
       if (adTimerRef.current) clearTimeout(adTimerRef.current);
       if (adWatchdogRef.current) clearTimeout(adWatchdogRef.current);
-      clearBufferingTimer();
       adActiveRef.current = false;
       stopSpeaking();
       stopTTS(); // Detener TTS de anuncios
@@ -504,38 +495,6 @@ function App() {
         <div className="absolute bottom-[-20%] right-[-10%] w-[500px] h-[500px] bg-indigo-500/[0.03] rounded-full blur-3xl animate-pulse" style={{ animationDelay: '2s' }}></div>
       </div>
 
-      {/* Audio element oculto */}
-      <audio
-        ref={audioRef}
-        preload="auto"
-        crossOrigin="anonymous"
-        onTimeUpdate={handleMusicTimeUpdate}
-        onSeeked={() => {
-          const audio = audioRef.current;
-          if (audio && !adActiveRef.current) {
-            nextAdAtRef.current = nextAdMark(audio.currentTime);
-          }
-        }}
-        onWaiting={monitorBuffering}
-        onStalled={monitorBuffering}
-        onPause={clearBufferingTimer}
-        onEnded={() => { clearBufferingTimer(); void handleAdvance(); }}
-        onError={(e) => {
-          clearBufferingTimer();
-          logError('Error de audio', { error: e });
-          useRadioStore.getState().incrementErrorCount();
-          setTimeout(() => handleAdvance(), 1000);
-        }}
-        onPlaying={() => {
-          clearBufferingTimer();
-          // Cancelar timeout cuando empieza a sonar
-          if (timeoutRef.current) {
-            clearTimeout(timeoutRef.current);
-            timeoutRef.current = null;
-          }
-        }}
-      />
-
       <div className="relative z-10 max-w-6xl mx-auto">
         <StationHeader />
 
@@ -549,6 +508,7 @@ function App() {
                     audioRef={audioRef}
                     onStartStation={handleStartStation}
                     onAdvance={handleAdvance}
+                    onPlayPause={() => { const engine=engineRef.current; if (useRadioStore.getState().isPlaying) {newsStopRef.current?.();adStopRef.current?.();engine?.pause();} else engine?.resume(); }}
                   />
                 {/* Now Playing / TTS */}
                 <div className="mt-6 pt-4 border-t border-white/5">
@@ -575,6 +535,13 @@ function App() {
               {/* Programación */}
               <ScheduleDisplay />
               <Fonoteca tracks={catalog} />
+              <section className="bg-white/[0.03] rounded-2xl border border-white/10 p-5 space-y-3" aria-label="Informativo local">
+                <div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">Informativo · Utrera y comarca</h2><span className={'text-xs rounded-full px-3 py-1 '+(newsPlaying?'bg-red-600':'bg-white/10')}>{newsPlaying?'EN ANTENA':'Cada 15 min'}</span></div>
+                <p className="text-sm text-purple-200" aria-live="polite">{newsStatus}</p>
+                {news && <p className="text-xs text-white/50">{news.sources.length} noticias de hoy · {Math.floor(news.estimatedSeconds/60)} min {news.estimatedSeconds%60} s estimados · zona horaria de Madrid</p>}
+                <ul className="space-y-2">{news?.sources.map(item=><li key={item.url} className="border-t border-white/10 pt-2"><a href={item.url} target="_blank" rel="noreferrer" className="text-sm text-indigo-200 hover:underline">{item.title}</a><p className="text-xs text-white/50">{item.source} · {new Date(item.publishedAt).toLocaleTimeString('es-ES',{timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit'})}</p>{item.relatedSources?.map(r=><a key={r.url} href={r.url} target="_blank" rel="noreferrer" className="block text-xs text-indigo-300">Relacionado: {r.source}</a>)}</li>)}</ul>
+                {newsSources.length>0&&<details className="text-xs text-white/50"><summary className="cursor-pointer">Estado de las fuentes</summary>{newsSources.map(x=><p key={x.source} className="mt-1">{x.source}: {x.status==='ok'?x.count+' de hoy':x.status==='not_connected'?'sin acceso conectado':'no disponible'}</p>)}</details>}
+              </section>
             </div>
 
             {/* Columna derecha */}

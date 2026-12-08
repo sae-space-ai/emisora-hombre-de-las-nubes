@@ -135,7 +135,8 @@ export async function unlockTTS(): Promise<boolean> {
 export function speakAd(
   script: string,
   onEnd?: () => void,
-  onError?: (error: string) => void
+  onError?: (error: string) => void,
+  options: { onStart?: () => void; volume?: number } = {}
 ): void {
   if (!window.speechSynthesis) {
     console.error('[TTS] ❌ Speech Synthesis no disponible');
@@ -156,7 +157,7 @@ export function speakAd(
   utterance.lang = 'es-ES';
   utterance.rate = 0.94;
   utterance.pitch = 1.02;
-  utterance.volume = 1.0;
+  utterance.volume = Math.max(0, Math.min(1, options.volume ?? 1));
 
   // Usar voz española si está disponible
   if (spanishVoice) {
@@ -166,6 +167,7 @@ export function speakAd(
   // Callbacks
   utterance.onstart = () => {
     console.log('[TTS] ▶️ TTS iniciado');
+    options.onStart?.();
   };
 
   utterance.onend = () => {
@@ -225,4 +227,27 @@ export function stopTTS(): void {
     window.speechSynthesis.cancel();
     console.log('[TTS] ⏹️ TTS detenido');
   }
+}
+
+/** Chunked speech avoids long-utterance truncation in browser speech engines. */
+export function speakBulletin(script: string, onStart: () => void, onFinish: (ok: boolean, seconds: number) => void, volume = 1): () => void {
+  const chunks: string[] = [];
+  for (const paragraph of script.split(/\n+/)) {
+    const words = paragraph.trim().split(/\s+/).filter(Boolean);
+    while (words.length) {
+      let count = Math.min(45, words.length);
+      if (count < words.length) for (let i=count-1;i>=24;i--) if (/[.!?;:]$/.test(words[i])) { count=i+1; break; }
+      chunks.push(words.splice(0,count).join(' '));
+    }
+  }
+  let done = false; let start = 0; let position = 0; let timer: ReturnType<typeof setTimeout> | null = null;
+  const finish = (ok: boolean) => {if(done)return; done=true; if(timer)clearTimeout(timer); if(!ok)stopTTS(); onFinish(ok, start ? Math.round((Date.now()-start)/1000) : 0);};
+  const next = () => {
+    if(done)return; if(timer)clearTimeout(timer); if(position>=chunks.length){finish(true);return;}
+    const chunk=chunks[position++]; let settled=false;
+    const settle = (ok:boolean) => {if(done||settled)return;settled=true;if(timer)clearTimeout(timer);if(ok)next();else finish(false);};
+    timer=setTimeout(()=>settle(false), 35000);
+    speakAd(chunk,()=>settle(true),()=>settle(false),{volume,onStart:()=>{if(!done&&!start){start=Date.now();onStart();}}});
+  };
+  next(); return () => finish(false);
 }

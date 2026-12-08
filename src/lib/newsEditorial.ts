@@ -1,9 +1,9 @@
-export type NewsItem = { title: string; summary: string; source: string; url: string; publishedAt: string; municipality: string; platform: 'web' | 'youtube' | 'facebook'; verified: boolean; storyId: string };
+export type NewsItem = { title: string; summary: string; source: string; url: string; publishedAt: string; municipality: string; platform: 'web' | 'youtube' | 'facebook'; verified: boolean; storyId: string; relatedSources?: {source:string;url:string;platform:string}[] };
 export const NEWS_INTERVAL_MS = 15 * 60 * 1000;
 export const NEWS_MIN_SECONDS = 300;
 export const NEWS_TARGET_SECONDS = 330;
 const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-const local = ['utrera','guadalema de los quintero','trajano','pinzon','los molares','el coronil','los palacios y villafranca','las cabezas de san juan'];
+const local = ['utrera','guadalema de los quintero','trajano','pinzon','los molares','el coronil','los palacios y villafranca','las cabezas de san juan','el palmar de troya'];
 export function buildLocalBulletin(items: NewsItem[], now = Date.now(), wordsPerMinute = 145) {
   if (!Number.isFinite(wordsPerMinute) || wordsPerMinute <= 0) throw new Error('Invalid speech rate');
   const seen = new Set<string>();
@@ -16,7 +16,7 @@ export function buildLocalBulletin(items: NewsItem[], now = Date.now(), wordsPer
     if (seen.has(key)) return false;
     seen.add(key); return true;
   });
-  const script = ['Radio El Hombre de las Nubes. Informativo de Utrera y comarca.', ...selected.map(x => 'Según '+x.source+'. '+x.title+'. '+x.summary), 'Hasta aquí nuestro informativo.'].join('\n\n');
+  const script = ['Radio El Hombre de las Nubes. Informativo de Utrera y comarca.', ...selected.map(x => 'Según '+x.source+'. '+x.title+'. '+x.summary+(x.relatedSources?.length ? ' Información relacionada: '+x.relatedSources.map(r=>r.source).join(', ')+'.' : '')), 'Hasta aquí nuestro informativo.'].join('\n\n');
   const estimatedSeconds = Math.ceil(script.trim().split(/\s+/).length * 60 / wordsPerMinute);
   return {script, sources:selected, estimatedSeconds, meetsMinimum:estimatedSeconds >= NEWS_MIN_SECONDS, status: selected.length === 0 ? 'empty' : estimatedSeconds < NEWS_MIN_SECONDS ? 'insufficient' : 'ready'};
 }

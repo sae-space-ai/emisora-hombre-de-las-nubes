@@ -55,9 +55,9 @@ for(let i=0;i<3;i++) {
     advertisers.length, 'Todas las cuñas antes de repetir');
 }
 const appSource = read('src/App.tsx');
-assert.ok(appSource.includes('audio.src = updatedState.streamUrl'), 'Usar URL actualizada');
+assert.ok(appSource.includes('url: getStreamUrl(item.track.id)'), 'Usar URL de la pista seleccionada');
 assert.ok(!appSource.includes('audio.src = store.streamUrl!'), 'No usar URL obsoleta');
-assert.ok(appSource.includes('onTimeUpdate={handleMusicTimeUpdate}'));
+assert.ok(appSource.includes('onTime: handleMusicTimeUpdate'));
 assert.ok(!appSource.includes('await unlockTTS()'), 'No bloquear inicio por TTS');
 assert.ok(appSource.includes('minimumReached && voiceFinished'), 'Esperar mínimo y final de voz');
 assert.ok(appSource.includes('AD_SPOT_WATCHDOG_MS'), 'Fail-safe de síntesis');
