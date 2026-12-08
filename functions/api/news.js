@@ -114,7 +114,7 @@ export function deduplicate(items) {
 export async function collectNews(now=Date.now(),fetcher=fetch) {
   const results=await Promise.all(SOURCES.map(async source=>{
     try{const response=await fetcher(source.url,{headers:{'Accept':'application/rss+xml, application/atom+xml, text/xml;q=0.9'},signal:AbortSignal.timeout(7000)});if(!response.ok)throw Error('HTTP '+response.status);const rows=parseFeed(await response.text(),source,now);return {source:source.name,platform:source.platform,status:'ok',count:rows.length,rows};}
-    catch(e){return {source:source.name,platform:source.platform,status:'unavailable',count:0,rows:[]};}
+    catch(e){return {source:source.name,platform:source.platform,status:'unavailable',reason:String(e?.message||e).slice(0,120),count:0,rows:[]};}
   }));
   const items=deduplicate(results.flatMap(r=>r.rows));
   const candidates=items.filter(x=>x.platform==='web'&&agendaTitle(x.title)&&!x.agenda?.length).slice(0,3);

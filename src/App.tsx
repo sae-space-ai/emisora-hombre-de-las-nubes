@@ -30,7 +30,6 @@ import {
   ScheduleBlock,
 } from './lib/scheduler';
 import { initTTS, speak, speakStationID, stopSpeaking, isTTSAvailable } from './lib/tts';
-import { subscribeVoice } from './lib/neuralVoice';
 import { initTTSSystem, unlockTTS, speakAd, speakBulletin, stopTTS, isTTSReady, type BulletinProgress } from './lib/ttsService';
 import { adScheduler } from './lib/adScheduler';
 import { AD_INTERVAL_SECONDS, AD_SPOT_DURATION_MS, AD_SPOT_WATCHDOG_MS, nextAdMark, isAdDue } from './lib/adTiming';
@@ -93,11 +92,12 @@ function App() {
   const newsActiveRef = useRef(false);
   const duckActiveRef = useRef(false);
   const newsPendingRef = useRef<Bulletin | null>(null);
+  const newsSlotRef = useRef(-1);
+  const emittedSlotRef = useRef(-1);
   const newsStopRef = useRef<(() => void) | null>(null);
   const adStopRef = useRef<(() => void) | null>(null);
   const [news, setNews] = useState<Bulletin | null>(null);
-  const [voiceStatusText, setVoiceStatusText] = useState('Voz: se prepara al iniciar la radio');
-  useEffect(() => subscribeVoice((status, progress) => setVoiceStatusText(status === 'ready' ? 'Voz femenina local preparada · español de España' : status === 'loading' ? 'Preparando voz local · ' + progress + '%' : status === 'failed' ? 'Voz local no disponible; la música continúa' : 'Voz: se prepara al iniciar la radio')), []);
+  const voiceStatusText = 'Voz publicitaria original';
   const [newsStatus, setNewsStatus] = useState('En espera del primer informativo');
   const [newsSources, setNewsSources] = useState<SourceHealth[]>([]);
   const [newsPlaying, setNewsPlaying] = useState(false);
@@ -262,9 +262,10 @@ function App() {
     syncMusicClock(audio);
     const state = useRadioStore.getState();
     if (!isTTSReady()) return;
-    if (newsPendingRef.current && !adActiveRef.current && !newsActiveRef.current && ttsEnabledRef.current && !state.isMuted) {
+    if (newsPendingRef.current && newsSlotRef.current === Math.floor(Date.now()/NEWS_INTERVAL_MS) && Date.now()%NEWS_INTERVAL_MS < 5000 && emittedSlotRef.current !== newsSlotRef.current && !adActiveRef.current && !newsActiveRef.current && ttsEnabledRef.current && !state.isMuted) {
       startNews(); return;
     }
+    if (NEWS_INTERVAL_MS - Date.now()%NEWS_INTERVAL_MS <= AD_SPOT_WATCHDOG_MS + 5000) return;
     if (!audio || !state.currentTrack || audio.seeking || audio.readyState < 2 ||
         !isAdDue(audio.currentTime, nextAdAtRef.current, !audio.paused, adActiveRef.current || newsActiveRef.current, state.adsEnabled && !state.isMuted)) return;
 
@@ -343,6 +344,8 @@ function App() {
     if (!pending.sources.length) return;
     const state = useRadioStore.getState();
     if (state.isMuted || !ttsEnabledRef.current || !state.isPlaying) return;
+    emittedSlotRef.current = newsSlotRef.current;
+    newsPendingRef.current = null;
     newsActiveRef.current = true;
     setNewsPlaying(true);setNewsOnAir(false);setNewsProgress(null);
     setNewsStatus('Preparando locución del informativo');
@@ -360,7 +363,7 @@ function App() {
   useEffect(() => {
     let lastSlot = -1; let retryAfter = 0; let busy = false; let disposed = false; let controller: AbortController | null = null;
     async function tick() {
-      const slot = Math.floor(Date.now()/NEWS_INTERVAL_MS);
+      const slot = Math.floor(Date.now()/NEWS_INTERVAL_MS)+1;
       if(busy || lastSlot===slot || Date.now()<retryAfter) return;
       busy=true;controller=new AbortController();const timeout=setTimeout(()=>controller?.abort(),25000);
       try {
@@ -372,6 +375,7 @@ function App() {
         lastSlot=slot;retryAfter=0;
         const bulletin=buildLocalBulletin(payload.items,Date.now(),145);
         setNews(bulletin);setNewsSources(payload.sources);
+        newsSlotRef.current = slot;
         newsPendingRef.current = bulletin.sources.length && ttsEnabledRef.current ? bulletin : null;
         if(!newsActiveRef.current)setNewsStatus(bulletin.status==='empty'?'No hay noticias locales de hoy verificables':bulletin.meetsMinimum?'Informativo preparado para emisión':'Edición breve: fuentes insuficientes para cinco minutos');
       } catch { if(!disposed){retryAfter=Date.now()+30000;setNewsStatus('Fuentes temporalmente no disponibles · nuevo intento en 30 s');} }
@@ -556,7 +560,7 @@ function App() {
               <Fonoteca tracks={catalog} />
               <section className="bg-white/[0.03] rounded-2xl border border-white/10 p-5 space-y-3" aria-label="Informativo local">
                 <div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">Informativo · Utrera y comarca</h2><span className={'text-xs rounded-full px-3 py-1 '+(newsOnAir?'bg-red-600':'bg-white/10')}>{newsOnAir?'EN ANTENA':newsPlaying?'PREPARANDO':'Cada 15 min'}</span></div>
-                <p className="text-sm text-purple-200" aria-live="polite">{newsStatus}</p><p className="text-xs text-white/60" aria-live="polite">{voiceStatusText}</p><p className="text-xs text-white/40">Voz local Piper · MLS 10246 · CC BY 4.0</p>
+                <p className="text-sm text-purple-200" aria-live="polite">{newsStatus}</p><p className="text-xs text-white/60" aria-live="polite">{voiceStatusText}</p><p className="text-xs text-white/40">Locución única de la emisora</p>
                 {newsProgress && <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3"><p className="text-xs text-purple-200">Locución completada: {Math.floor(newsProgress.seconds/60)} min {newsProgress.seconds%60} s · {newsProgress.completed}/{newsProgress.total} bloques</p><div className="h-1.5 bg-white/10 rounded-full mt-2 overflow-hidden" role="progressbar" aria-label="Bloques de voz completados" aria-valuemin={0} aria-valuemax={newsProgress.total} aria-valuenow={newsProgress.completed}><div className="h-full bg-emerald-400 rounded-full transition-all" style={{width:100*newsProgress.completed/newsProgress.total+'%'}}/></div><p className="text-[11px] text-white/50 mt-1">{newsProgress.method==='audio-buffer'?'Duración medida del audio generado y reproducido':'Duración medida de los bloques de voz terminados'}</p></div>}
                 {news && <p className="text-xs text-white/50">{news.sources.length} noticias de hoy · {Math.floor(news.estimatedSeconds/60)} min {news.estimatedSeconds%60} s estimados · zona horaria de Madrid</p>}
                 <ul className="space-y-2">{news?.sources.map(item=><li key={item.url} className="border-t border-white/10 pt-2"><a href={item.url} target="_blank" rel="noreferrer" className="text-sm text-indigo-200 hover:underline">{item.title}</a><p className="text-xs text-white/50">{item.source} · {new Date(item.publishedAt).toLocaleTimeString('es-ES',{timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit'})}</p>{item.relatedSources?.map(r=><a key={r.url} href={r.url} target="_blank" rel="noreferrer" className="block text-xs text-indigo-300">Relacionado: {r.source}</a>)}</li>)}</ul>

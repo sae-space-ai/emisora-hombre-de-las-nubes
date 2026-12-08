@@ -4,38 +4,8 @@
  * Genera identificaciones de voz automáticas entre pistas
  */
 
-// Voces disponibles en español
-let spanishVoice: SpeechSynthesisVoice | null = null;
-let voicesLoaded = false;
-
-/**
- * Inicializa el servicio TTS y busca una voz en español
- */
-export function initTTS(): void {
-  if (typeof window === 'undefined' || !window.speechSynthesis) {
-    console.warn('[TTS] Speech Synthesis no disponible en este navegador');
-    return;
-  }
-
-  const loadVoices = () => {
-    const voices = window.speechSynthesis.getVoices();
-    
-    // Buscar voz en español (priorizar España)
-    spanishVoice = 
-      voices.find(v => v.lang === 'es-ES' && v.name.includes('female')) ||
-      voices.find(v => v.lang === 'es-ES') ||
-      voices.find(v => v.lang.startsWith('es-')) ||
-      voices.find(v => v.lang === 'es') ||
-      null;
-    
-    voicesLoaded = true;
-    console.log('[TTS] Voces cargadas. Voz seleccionada:', spanishVoice?.name || 'Por defecto');
-  };
-
-  // Las voces pueden cargarse de forma asíncrona
-  loadVoices();
-  window.speechSynthesis.onvoiceschanged = loadVoices;
-}
+import { initTTSSystem, speakAd, stopTTS } from './ttsService';
+export function initTTS(): void { initTTSSystem(); }
 
 /**
  * Reproduce una locución de texto
@@ -54,41 +24,8 @@ export function speak(
   } = {}
 ): Promise<void> {
   return new Promise((resolve) => {
-    if (typeof window === 'undefined' || !window.speechSynthesis) {
-      console.warn('[TTS] Speech Synthesis no disponible');
-      resolve();
-      return;
-    }
-
-    // Cancelar cualquier locución previa
-    window.speechSynthesis.cancel();
-
-    const utterance = new SpeechSynthesisUtterance(text);
-    
-    // Configurar voz
-    if (spanishVoice) {
-      utterance.voice = spanishVoice;
-    }
-    
-    utterance.lang = 'es-ES';
-    utterance.rate = options.rate || 0.9;
-    utterance.pitch = options.pitch || 1.0;
-    utterance.volume = options.volume || 0.8;
-
-    utterance.onstart = () => {
-      options.onStart?.();
-    };
-
-    utterance.onend = () => {
-      options.onEnd?.();
-      resolve();
-    };
-
-    utterance.onerror = () => {
-      resolve();
-    };
-
-    window.speechSynthesis.speak(utterance);
+    const finish = () => { options.onEnd?.(); resolve(); };
+    speakAd(text, finish, finish, {onStart:options.onStart,volume:options.volume});
   });
 }
 

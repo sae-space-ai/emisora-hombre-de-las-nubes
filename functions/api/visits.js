@@ -2,7 +2,7 @@
 const API_HEADERS={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const reply=(body,status=200,extra={})=>Response.json(body,{status,headers:{...API_HEADERS,...extra}});
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-export function counterScope(url){return new URL(url).hostname==='radio-hombre-de-las-nubes-v2.pages.dev'?'public':'preview';}
+export function counterScope(url){return ['radio-hombre-de-las-nubes-v2.pages.dev','radio.profmanuelgago.pw'].includes(new URL(url).hostname)?'public':'preview';}
 export async function handleVisits(request,env){
   const url=new URL(request.url);
   if(!['GET','POST'].includes(request.method))return reply({error:'Método no permitido'},405,{Allow:'GET, POST'});

@@ -4,14 +4,12 @@ let generation=0;
 let unlocked=false;
 function loadVoices() {
   const voices=window.speechSynthesis?.getVoices()||[];
-  // A known female Spanish voice is acceptable; never silently select a male/default foreign voice.
-  voice=voices.find(v=>v.lang.startsWith('es')&&/sevill|andaluz|andaluc/i.test(v.name)&&/female|mujer|femenin/i.test(v.name))
-    ||voices.find(v=>v.lang==='es-ES'&&/elvira|helena|laura|monica|mónica|female|mujer|femenin|paulina|sara|isabel|lucia|lucía/i.test(v.name))
-    ||null;
+  if(voice)return;
+  voice=voices.find(v=>v.lang==='es-ES'&&v.name.toLowerCase().includes('female')) || voices.find(v=>v.lang==='es-ES') || null;
 }
 export function initTTSSystem(){loadVoices();window.speechSynthesis?.addEventListener('voiceschanged',loadVoices);}
-export async function unlockTTS(){loadVoices();unlocked=true;warmNeuralVoice();return true;}
-export function isTTSReady(){return !!voice || neuralPlaybackReady();}
+export async function unlockTTS(){loadVoices();unlocked=true;return true;}
+export function isTTSReady(){return !!voice;}
 export function getTTSDebugInfo(){return {available:isTTSReady(),voicesLoaded:!!voice,ttsUnlocked:unlocked,spanishVoice:voice?.name||null,totalVoices:window.speechSynthesis?.getVoices().length||0};}
 export function stopTTS(){generation++;window.speechSynthesis?.cancel();cancelNeuralSpeech();}
 type Options={onStart?:()=>void;volume?:number;prepared?:Promise<AudioBuffer>;onDuration?:(seconds:number,method:'audio-buffer'|'native-clock')=>void};
@@ -22,14 +20,14 @@ export function speakAd(script:string,onEnd?:()=>void,onError?:(error:string)=>v
   const error=(e:unknown)=>{if(current===generation&&!finished){finished=true;onError?.(String(e));}};
   const neural=async()=>{try{const buffer=await(options.prepared||prepareSpeech(script));if(current!==generation)return;await playPreparedSpeech(buffer,options.volume??1,start);end(buffer.duration);}catch(e){error(e);}};
   // Prefer locally prepared voice when available; native voice is a fallback during first download.
-  if(neuralPlaybackReady()){void neural();return;}
+
   if(!voice||!window.speechSynthesis){error(new Error('Voz femenina aún en preparación'));return;}
   const utterance=new SpeechSynthesisUtterance(script);
-  utterance.voice=voice;utterance.lang='es-ES';utterance.rate=0.94;utterance.volume=options.volume??1;
+  utterance.voice=voice;utterance.lang='es-ES';utterance.rate=1;utterance.pitch=1;utterance.volume=options.volume??1;
   let timer: ReturnType<typeof setTimeout>;
   utterance.onstart=()=>{clearTimeout(timer);start();};
   utterance.onend=()=>{clearTimeout(timer);if(started)end();else error('La voz no llegó a comenzar');};
-  utterance.onerror=e=>{clearTimeout(timer);if(current!==generation||finished)return;if(!started&&neuralPlaybackReady())void neural();else error(e.error);};
+  utterance.onerror=e=>{clearTimeout(timer);if(current!==generation||finished)return;error(e.error);};
   timer=setTimeout(()=>{if(current!==generation||started||finished)return;window.speechSynthesis.cancel();error('La voz no llegó a comenzar');},5000);
   try{window.speechSynthesis.speak(utterance);}catch(e){clearTimeout(timer);error(e);}
 }
@@ -42,7 +40,7 @@ export function speakBulletin(script:string,onStart:()=>void,onFinish:(ok:boolea
   }
   let done=false;let total=0;let completed=0;let method:BulletinProgress['method']='audio-buffer';let gap: ReturnType<typeof setTimeout>|null=null;let position=0;let timer:ReturnType<typeof setTimeout>|null=null;
   let prepared:Promise<AudioBuffer>|undefined;
-  const prefetch=(index:number)=>{if(neuralPlaybackReady()&&chunks[index]){const p=prepareSpeech(chunks[index]);void p.catch(()=>{});return p;}return undefined;};
+  const prefetch=(index:number)=>{if(false&&chunks[index]){const p=prepareSpeech(chunks[index]);void p.catch(()=>{});return p;}return undefined;};
   const finish=(ok:boolean)=>{if(done)return;done=true;if(timer)clearTimeout(timer);if(gap)clearTimeout(gap);if(!ok)stopTTS();onFinish(ok,Math.round(total));};
   const next=()=>{
     if(done)return;if(timer)clearTimeout(timer);if(position>=chunks.length){finish(true);return;}
