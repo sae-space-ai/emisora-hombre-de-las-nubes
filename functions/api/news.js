@@ -38,18 +38,48 @@ function excerpt(s) {
   // Avoid reading full articles; preserve only the feed's public short description.
   const words=s.split(/\s+/); return words.length>55?words.slice(0,55).join(' ').replace(/[,;:]$/,'')+'…':s;
 }
+// A schedule is not another headline: it is structured detail from the same
+// dated publication. Only explicit day headers and single times are accepted.
+export function parseAgenda(html) {
+  const events=[]; let day=''; const seen=new Set();
+  const dayPattern=/^(lunes|martes|miércoles|miercoles|jueves|viernes|sábado|sabado|domingo)\s+(\d{1,2})(?:\s+de\s+[a-záéíóú]+)?\s*[:–—-]?\s*/i;
+  for(const block of String(html||'').slice(0,200000).matchAll(/<(p|li|h[2-5])(?:\s[^>]*)?>([\s\S]*?)<\/\1>/gi)) {
+    let line=text(block[2]); if(!line)continue;
+    const d=line.match(dayPattern);
+    if(d){
+      const number=Number(d[2]);if(number<1||number>31){day='';continue;}
+      day=d[1].toLocaleLowerCase('es-ES')+' '+number; line=line.slice(d[0].length).trim();
+    }
+    if(!day||!line||line.length>230)continue;
+    const clocks=[...line.matchAll(/(?:desde\s+las\s+|a\s+las\s+)?(\d{1,2})[:.](\d{2})(?:\s*horas?\b|\s*h\b)?/gi)];
+    if(clocks.length!==1)continue;
+    const c=clocks[0],h=Number(c[1]),m=Number(c[2]);if(h>23||m>59)continue;
+    const before=line.slice(0,c.index).trim(),after=line.slice(c.index+c[0].length).replace(/^\s*[:–—,-]\s*/,'').trim();
+    // Require a time-led list item or a clear "a las" phrase.
+    if(before&&!/^(?:a|desde)\s+las/i.test(c[0]))continue;
+    const label=(before+' '+after).replace(/\s+/g,' ').replace(/^[,.;:–—-]+|[,.;:–—-]+$/g,'').trim();
+    if(label.split(/\s+/).length<2||label.split(/\s+/).length>24||/fotograf|publicidad|cookies|iniciar sesi[oó]n/i.test(label))continue;
+    const time=String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
+    const key=day+'|'+time+'|'+normalize(label);if(seen.has(key))continue;seen.add(key);
+    events.push({day,time,label,from:/^desde/i.test(c[0])});
+    if(events.length>=6)break;
+  }
+  return events;
+}
+const agendaTitle=title=>/\b(?:agenda|programaci[oó]n|programa|navidad)\b/i.test(title);
 export function parseFeed(xml, source, now=Date.now()) {
   if(!/<(?:rss|feed)(?:\s|>)/i.test(xml)||xml.length>2_000_000) throw Error('Formato no válido');
   const doc=parser.parse(xml);const entries=arr(doc?.rss?.channel?.item ?? doc?.feed?.entry);
   return entries.flatMap(row=>{
     const publishedAt=Date.parse(str(row.pubDate ?? row.published));
     if(!Number.isFinite(publishedAt)||publishedAt>now||madridDay(publishedAt)!==madridDay(now))return [];
-    const title=text(row.title);const summary=excerpt(text(source.platform==='youtube'?row['media:group']?.['media:description']:row.description));
+    const title=text(row.title);const raw=source.platform==='youtube'?row['media:group']?.['media:description']:row.description;const summary=excerpt(text(raw));
+    const agenda=source.platform==='web'&&agendaTitle(title)?parseAgenda(str(row['content:encoded'])||str(raw)):[];
     const url=source.platform==='youtube'?str(arr(row.link).find(x=>x?.['@_rel']==='alternate')?.['@_href']):str(row.link);
     const place=municipality(title,summary,source.local,source.municipality);
     if(!title||!place||!validUrl(url,source))return [];
     // For a video without an editorial description, report only that it was published.
-    return [{title,summary:summary|| (source.platform==='youtube'?'El canal ha publicado este vídeo hoy. Su contenido completo se puede consultar en el enlace de la fuente.':'El medio ha publicado esta información hoy; puede consultarse en su enlace.'),source:source.name,url,publishedAt:new Date(publishedAt).toISOString(),municipality:place,platform:source.platform,verified:true,storyId:url}];
+    return [{title,summary:summary|| (source.platform==='youtube'?'El canal ha publicado este vídeo hoy. Su contenido completo se puede consultar en el enlace de la fuente.':'El medio ha publicado esta información hoy; puede consultarse en su enlace.'),source:source.name,url,publishedAt:new Date(publishedAt).toISOString(),municipality:place,platform:source.platform,verified:true,storyId:url,...(agenda.length?{agenda}:{})}];
   });
 }
 const stop=new Set(['el','la','los','las','de','del','en','un','una','y','a','al','con','por','para','su','que','utrera','utrerano','utrerana','hoy','nuevo','nueva','este','esta']);
@@ -58,7 +88,7 @@ export function deduplicate(items) {
   const out=[];
   for(const item of items.sort((a,b)=>a.platform==='web'&&b.platform!=='web'?-1:b.platform==='web'&&a.platform!=='web'?1:Date.parse(b.publishedAt)-Date.parse(a.publishedAt))) {
     const a=tokens(item.title);const found=out.find(x=>{const b=tokens(x.title);return x.url===item.url||a.size>=3&&b.size>=3&&[...a].filter(v=>b.has(v)).length/Math.min(a.size,b.size)>=.70;});
-    if(found){found.relatedSources??=[];found.relatedSources.push({source:item.source,url:item.url,platform:item.platform});}else out.push(item);
+    if(found){found.relatedSources??=[];found.relatedSources.push({source:item.source,url:item.url,platform:item.platform});if(!found.agenda?.length&&item.agenda?.length)found.agenda=item.agenda.map(e=>({...e,source:item.source,url:item.url}));}else out.push(item);
   }return out;
 }
 export async function collectNews(now=Date.now(),fetcher=fetch) {
@@ -66,7 +96,21 @@ export async function collectNews(now=Date.now(),fetcher=fetch) {
     try{const response=await fetcher(source.url,{headers:{'Accept':'application/rss+xml, application/atom+xml, text/xml;q=0.9'},signal:AbortSignal.timeout(7000)});if(!response.ok)throw Error('HTTP '+response.status);const rows=parseFeed(await response.text(),source,now);return {source:source.name,platform:source.platform,status:'ok',count:rows.length,rows};}
     catch(e){return {source:source.name,platform:source.platform,status:'unavailable',count:0,rows:[]};}
   }));
-  return {date:madridDay(now),generatedAt:new Date(now).toISOString(),items:deduplicate(results.flatMap(r=>r.rows)),sources:[...results.map(({rows,...status})=>status),{source:'Facebook (páginas públicas)',platform:'facebook',status:'not_connected',count:0}]};
+  const items=deduplicate(results.flatMap(r=>r.rows));
+  const candidates=items.filter(x=>x.platform==='web'&&agendaTitle(x.title)&&!x.agenda?.length).slice(0,3);
+  await Promise.all(candidates.map(async item=>{
+    try {
+      const response=await fetcher(item.url,{headers:{Accept:'text/html'},signal:AbortSignal.timeout(6000),redirect:'error'});
+      if(!response.ok)return;
+      const html=await response.text(); if(html.length>2_000_000)return;
+      // Use the article itself, not unrelated widgets, recommendations or menus.
+      const article=html.match(/<article(?:\s[^>]*)?>[\s\S]*?<\/article>/i)?.[0];
+      if(!article)return;
+      const agenda=parseAgenda(article);
+      if(agenda.length)item.agenda=agenda;
+    } catch {}
+  }));
+  return {date:madridDay(now),generatedAt:new Date(now).toISOString(),items,sources:[...results.map(({rows,...status})=>status),{source:'Facebook (páginas públicas)',platform:'facebook',status:'not_connected',count:0}]};
 }
 export async function onRequestGet({request,waitUntil}) {
   const cache=typeof caches!=='undefined'?caches.default:null; const key=new Request(new URL('/api/news',request.url));

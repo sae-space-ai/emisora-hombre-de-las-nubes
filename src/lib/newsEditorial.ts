@@ -1,4 +1,5 @@
-export type NewsItem = { title: string; summary: string; source: string; url: string; publishedAt: string; municipality: string; platform: 'web' | 'youtube' | 'facebook'; verified: boolean; storyId: string; relatedSources?: {source:string;url:string;platform:string}[] };
+export type AgendaDetail = {day:string;time:string;label:string;from:boolean;source?:string;url?:string};
+export type NewsItem = { title: string; summary: string; source: string; url: string; publishedAt: string; municipality: string; platform: 'web' | 'youtube' | 'facebook'; verified: boolean; storyId: string; relatedSources?: {source:string;url:string;platform:string}[]; agenda?:AgendaDetail[] };
 export const NEWS_INTERVAL_MS = 15 * 60 * 1000;
 export const NEWS_MIN_SECONDS = 300;
 export const NEWS_TARGET_SECONDS = 330;
@@ -70,9 +71,18 @@ export function narrateStory(item:NewsItem,index:number):string {
   const attribution=item.platform==='youtube' ? `${item.source} ha publicado hoy un vídeo con este titular: ${title}` : `Según informa ${item.source}: ${title}`;
   const detail=summary&&!sameTitle ? `${item.platform==='youtube'?'De acuerdo con la descripción facilitada por el canal':'El medio aporta estos detalles'}: ${ends(summary)}` : '';
   const related=item.relatedSources?.length ? 'También figura información relacionada en '+[...new Set(item.relatedSources.map(r=>r.source))].join(', ')+'.' : '';
+  const agenda=item.agenda?.filter(e=>/^(?:lunes|martes|miércoles|miercoles|jueves|viernes|sábado|sabado|domingo) [1-9][0-9]?$/.test(e.day)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time)&&e.label?.trim()).slice(0,6)||[];
+  const bySource=new Map<string,AgendaDetail[]>();
+  for(const e of agenda){const source=e.source||item.source;bySource.set(source,[...(bySource.get(source)||[]),e]);}
+  const schedule=[...bySource].map(([source,events])=>{
+    const groups=new Map<string,AgendaDetail[]>();
+    for(const e of events)groups.set(e.day,[...(groups.get(e.day)||[]),e]);
+    const sections=[...groups].map(([day,entries])=>'Para el '+day+', '+entries.map(e=>(e.from?'desde las ':'a las ')+e.time+', '+e.label.replace(/^[A-ZÁÉÍÓÚÑ]/,c=>c.toLocaleLowerCase('es-ES'))).join('; además, ')+'.');
+    return 'En la programación que recoge '+source+', conviene atender a sus referencias concretas de día, hora y actividad. '+sections.join(' ');
+  }).join(' ');
   // Reflections are visibly and audibly separated from sourced facts.
   const editorial=['Desde nuestra perspectiva editorial: ','Como reflexión editorial, cabe señalar lo siguiente. ','Nuestra lectura editorial de esta información es la siguiente. '][index%3]+frame.reflections[index%frame.reflections.length];
-  return [lead,attribution,detail,related,editorial].filter(Boolean).join(' ');
+  return [lead,attribution,detail,related,schedule,editorial].filter(Boolean).join(' ');
 }
 export function buildLocalBulletin(items: NewsItem[], now = Date.now(), wordsPerMinute = 145) {
   if (!Number.isFinite(wordsPerMinute) || wordsPerMinute <= 0) throw new Error('Invalid speech rate');

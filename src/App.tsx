@@ -31,7 +31,7 @@ import {
 } from './lib/scheduler';
 import { initTTS, speak, speakStationID, stopSpeaking, isTTSAvailable } from './lib/tts';
 import { subscribeVoice } from './lib/neuralVoice';
-import { initTTSSystem, unlockTTS, speakAd, speakBulletin, stopTTS, isTTSReady } from './lib/ttsService';
+import { initTTSSystem, unlockTTS, speakAd, speakBulletin, stopTTS, isTTSReady, type BulletinProgress } from './lib/ttsService';
 import { adScheduler } from './lib/adScheduler';
 import { AD_INTERVAL_SECONDS, AD_SPOT_DURATION_MS, AD_SPOT_WATCHDOG_MS, nextAdMark, isAdDue } from './lib/adTiming';
 import { useRadioStore } from './store/useRadioStore';
@@ -98,6 +98,8 @@ function App() {
   const [newsStatus, setNewsStatus] = useState('En espera del primer informativo');
   const [newsSources, setNewsSources] = useState<SourceHealth[]>([]);
   const [newsPlaying, setNewsPlaying] = useState(false);
+  const [newsOnAir,setNewsOnAir]=useState(false);
+  const [newsProgress,setNewsProgress]=useState<BulletinProgress|null>(null);
   const ttsEnabledRef = useRef(ttsEnabled);
   const catalogRef = useRef<AudiusTrack[]>([]);
   const albumsRef = useRef<Album[]>([]);
@@ -332,17 +334,17 @@ function App() {
     const state = useRadioStore.getState();
     if (state.isMuted || !ttsEnabledRef.current || !state.isPlaying) return;
     newsActiveRef.current = true;
-    setNewsPlaying(true);
+    setNewsPlaying(true);setNewsOnAir(false);setNewsProgress(null);
     setNewsStatus('Preparando locución del informativo');
     const script = pending.script;
     const finish = (ok: boolean, seconds: number) => {
       if (!newsActiveRef.current) return;
       newsActiveRef.current = false; duckActiveRef.current = false; newsStopRef.current = null;
-      setNewsPlaying(false); updateMusicVolume();
+      setNewsPlaying(false);setNewsOnAir(false); updateMusicVolume();
       nextAdAtRef.current = (audioRef.current?.currentTime ?? 0) + AD_INTERVAL_SECONDS;
       setNewsStatus(!ok ? 'Locución interrumpida; música restaurada' : seconds >= NEWS_MIN_SECONDS ? 'Emitido · '+Math.floor(seconds/60)+' min '+seconds%60+' s' : 'Edición breve · '+Math.floor(seconds/60)+' min '+seconds%60+' s; no se añade relleno');
     };
-    const stop = speakBulletin(script, () => { if(newsActiveRef.current){duckActiveRef.current=true;setNewsStatus('Informativo en antena');updateMusicVolume();} }, finish, state.volume, () => { if(newsActiveRef.current){duckActiveRef.current=false;updateMusicVolume();} });
+    const stop = speakBulletin(script, () => { if(newsActiveRef.current){duckActiveRef.current=true;setNewsOnAir(true);setNewsStatus('Informativo en antena');updateMusicVolume();} }, finish, state.volume, () => { if(newsActiveRef.current){duckActiveRef.current=false;setNewsOnAir(false);setNewsStatus('Preparando el siguiente bloque de voz · la música continúa');updateMusicVolume();} }, progress => {if(newsActiveRef.current)setNewsProgress(progress);});
     if(newsActiveRef.current) newsStopRef.current = stop;
   }
   useEffect(() => {
@@ -542,8 +544,9 @@ function App() {
               <ScheduleDisplay />
               <Fonoteca tracks={catalog} />
               <section className="bg-white/[0.03] rounded-2xl border border-white/10 p-5 space-y-3" aria-label="Informativo local">
-                <div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">Informativo · Utrera y comarca</h2><span className={'text-xs rounded-full px-3 py-1 '+(newsPlaying?'bg-red-600':'bg-white/10')}>{newsPlaying?'EN ANTENA':'Cada 15 min'}</span></div>
+                <div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">Informativo · Utrera y comarca</h2><span className={'text-xs rounded-full px-3 py-1 '+(newsOnAir?'bg-red-600':'bg-white/10')}>{newsOnAir?'EN ANTENA':newsPlaying?'PREPARANDO':'Cada 15 min'}</span></div>
                 <p className="text-sm text-purple-200" aria-live="polite">{newsStatus}</p><p className="text-xs text-white/60" aria-live="polite">{voiceStatusText}</p><p className="text-xs text-white/40">Voz local Piper · MLS 10246 · CC BY 4.0</p>
+                {newsProgress && <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3"><p className="text-xs text-purple-200">Locución completada: {Math.floor(newsProgress.seconds/60)} min {newsProgress.seconds%60} s · {newsProgress.completed}/{newsProgress.total} bloques</p><div className="h-1.5 bg-white/10 rounded-full mt-2 overflow-hidden" role="progressbar" aria-label="Bloques de voz completados" aria-valuemin={0} aria-valuemax={newsProgress.total} aria-valuenow={newsProgress.completed}><div className="h-full bg-emerald-400 rounded-full transition-all" style={{width:100*newsProgress.completed/newsProgress.total+'%'}}/></div><p className="text-[11px] text-white/50 mt-1">{newsProgress.method==='audio-buffer'?'Duración medida del audio generado y reproducido':'Duración medida de los bloques de voz terminados'}</p></div>}
                 {news && <p className="text-xs text-white/50">{news.sources.length} noticias de hoy · {Math.floor(news.estimatedSeconds/60)} min {news.estimatedSeconds%60} s estimados · zona horaria de Madrid</p>}
                 <ul className="space-y-2">{news?.sources.map(item=><li key={item.url} className="border-t border-white/10 pt-2"><a href={item.url} target="_blank" rel="noreferrer" className="text-sm text-indigo-200 hover:underline">{item.title}</a><p className="text-xs text-white/50">{item.source} · {new Date(item.publishedAt).toLocaleTimeString('es-ES',{timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit'})}</p>{item.relatedSources?.map(r=><a key={r.url} href={r.url} target="_blank" rel="noreferrer" className="block text-xs text-indigo-300">Relacionado: {r.source}</a>)}</li>)}</ul>
                 {news && news.sources.length>0 && <details className="rounded-xl bg-white/[0.03] border border-white/10 p-3 text-sm text-purple-100"><summary className="cursor-pointer font-semibold">Leer la locución · Línea de Resonancia</summary><p className="text-xs text-white/50 mt-2">Guion adaptado al registro editorial de Manuel Gago Fernández. Los datos se atribuyen a las fuentes; las reflexiones se distinguen expresamente.</p><div className="mt-3 space-y-3">{news.script.split(/\n+/).filter(Boolean).map((part,i)=><p key={i} className="leading-relaxed">{part}</p>)}</div></details>}

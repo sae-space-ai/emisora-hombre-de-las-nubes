@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {parseFeed, deduplicate, SOURCES, madridDay} from '../functions/api/news.js';
+import {parseFeed, deduplicate, SOURCES, madridDay, parseAgenda} from '../functions/api/news.js';
 const module = {exports:{}};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/lib/continuousAudio.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{module,exports:module.exports,Date,setTimeout,clearTimeout,setInterval,clearInterval});
 const {ContinuousAudio}=module.exports;
@@ -46,3 +46,11 @@ class RestrictiveAudio extends MockAudio {
 const auto=new ContinuousAudio({peek:()=>tracks[tracksConsumed]??null,take:()=>tracks[tracksConsumed++]??null,onTrack:()=>{},onPlaying:()=>{},onError:()=>autoplayErrors++,onAutoplayBlocked:()=>blocked++,onTime:()=>{},onSeek:()=>{}},()=>{const deck=new RestrictiveAudio();autoplayDecks.push(deck);return deck;});
 auto.start();await new Promise(r=>setTimeout(r,10));assert.equal(blocked,1);assert.equal(autoplayErrors,0);assert.equal(tracksConsumed,1);auto.resume();assert.equal(tracksConsumed,1);assert.equal(autoplayDecks[0].paused,false);auto.dispose();
 console.log('PASS: autoplay blocked is not a station failure; listener resumes the same track');
+
+const agendaHtml='<p><strong>Viernes 11 –</strong> El espectáculo Circaglia llega a la glorieta de Pío XII a las 17:00 horas.</p><p><strong>Sábado 12:</strong></p><ul><li>Desde las 12:30 horas: zambomba rociera de la Hermandad del Rocío.</li><li>14:00 horas: turronada de la Peña Curro de Utrera.</li><li>25:00 horas: hora imposible</li><li>16:00 a 17:00 horas: intervalo no aceptado</li></ul>';
+const agenda=parseAgenda(agendaHtml);
+assert.equal(agenda.length,3);assert.equal(agenda[0].day,'viernes 11');assert.equal(agenda[0].time,'17:00');assert.equal(agenda[1].from,true);assert.equal(agenda[2].time,'14:00');
+const agendaScript=narrateStory({...newsFixture,title:'Programación de Navidad de Utrera',agenda},0);
+assert.ok(agendaScript.includes('viernes 11'));assert.ok(agendaScript.includes('17:00'));assert.ok(agendaScript.includes('Utrera Digital'));assert.ok(agendaScript.includes('sábado 12'));
+assert.equal(parseAgenda('<p>12:30 horas: actividad sin día</p>').length,0);
+console.log('PASS: extract explicit dates and times, reject invalid/ambiguous times, attribute factual agenda in narration');
