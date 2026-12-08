@@ -6,6 +6,8 @@ export const SOURCES = [
   { name: 'Utrera al Día', url: 'https://utreraaldia.com/feed/', platform: 'web', local: true },
   { name: 'UTRERAWeb (YouTube)', url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UC6bbe94H2ah1prRP_4rlO7g', platform: 'youtube', local: true },
   { name: 'Secretaría General del Ayuntamiento de Utrera (YouTube)', url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UC4G2YkTwKHEemzRZnwj-2mg', platform: 'youtube', local: true },
+  { name: 'RTV Los Palacios (YouTube)', url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UC4b1PP-n_ONpGlSuSSDRWsg', platform: 'youtube', local: true, municipality: 'Los Palacios y Villafranca' },
+  { name: 'Ayuntamiento de Las Cabezas de San Juan (YouTube)', url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCo1ZkCT4vow_Rcrf0P0Xafw', platform: 'youtube', local: true, municipality: 'Las Cabezas de San Juan' },
   { name: 'El Foco de Sevilla · Los Palacios', url: 'https://lospalaciosyvillafranca.elfocodesevilla.com/feed/', platform: 'web', local: false },
   { name: 'Ayuntamiento de Utrera', url: 'https://www.utrera.org/feed/', platform: 'web', local: true },
 ];
@@ -22,9 +24,9 @@ function text(value) {
 const normalize = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 export const madridDay = ms => new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit',day:'2-digit'}).format(ms);
 const places = ['Guadalema de los Quintero','Trajano','Pinzón','Los Molares','El Coronil','Los Palacios y Villafranca','Las Cabezas de San Juan','El Palmar de Troya','Utrera'];
-function municipality(title, summary, local) {
+function municipality(title, summary, local, fallback='Utrera') {
   const t=normalize(title+' '+summary);
-  return places.find(p=>t.includes(normalize(p))) ?? (/utreran[oa]/.test(t)||local?'Utrera':null);
+  return places.find(p=>t.includes(normalize(p))) ?? (/utreran[oa]/.test(t)?'Utrera':local?fallback:null);
 }
 function validUrl(url, source) {
   try {const u=new URL(url);if(u.protocol!=='https:')return false;
@@ -44,7 +46,7 @@ export function parseFeed(xml, source, now=Date.now()) {
     if(!Number.isFinite(publishedAt)||publishedAt>now||madridDay(publishedAt)!==madridDay(now))return [];
     const title=text(row.title);const summary=excerpt(text(source.platform==='youtube'?row['media:group']?.['media:description']:row.description));
     const url=source.platform==='youtube'?str(arr(row.link).find(x=>x?.['@_rel']==='alternate')?.['@_href']):str(row.link);
-    const place=municipality(title,summary,source.local);
+    const place=municipality(title,summary,source.local,source.municipality);
     if(!title||!place||!validUrl(url,source))return [];
     // For a video without an editorial description, report only that it was published.
     return [{title,summary:summary|| (source.platform==='youtube'?'El canal ha publicado este vídeo hoy. Su contenido completo se puede consultar en el enlace de la fuente.':'El medio ha publicado esta información hoy; puede consultarse en su enlace.'),source:source.name,url,publishedAt:new Date(publishedAt).toISOString(),municipality:place,platform:source.platform,verified:true,storyId:url}];
