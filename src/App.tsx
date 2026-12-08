@@ -7,7 +7,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { ContinuousAudio } from './lib/continuousAudio';
+import { ContinuousAudio, readMusicClock } from './lib/continuousAudio';
 import { getStreamUrl } from './lib/audius';
 import { buildLocalBulletin, NEWS_INTERVAL_MS, NEWS_MIN_SECONDS, type NewsItem } from './lib/newsEditorial';
 type Bulletin = ReturnType<typeof buildLocalBulletin>;
@@ -249,7 +249,14 @@ function App() {
   // ========================================================================
   // UNA CUÑA DE AL MENOS 15 SEGUNDOS CADA 10 SEGUNDOS DE MÚSICA REAL
   // ========================================================================
+  const syncMusicClock = (audio: HTMLAudioElement) => {
+    const state=useRadioStore.getState();
+    const clock=readMusicClock(audio,state.duration);
+    if(clock.progress!==state.progress)state.setProgress(clock.progress);
+    if(clock.duration!==state.duration)state.setDuration(clock.duration);
+  };
   const handleMusicTimeUpdate = (audio: HTMLAudioElement) => {
+    syncMusicClock(audio);
     const state = useRadioStore.getState();
     if (!isTTSReady()) return;
     if (newsPendingRef.current && !adActiveRef.current && !newsActiveRef.current && ttsEnabledRef.current && !state.isMuted) {
@@ -392,7 +399,7 @@ function App() {
       onAutoplayBlocked: () => logSystem('Reproducción automática limitada por el navegador; emisora disponible ONLINE'),
       onError: message => { const state = useRadioStore.getState(); state.incrementErrorCount(); state.setError(message); },
       onTime: handleMusicTimeUpdate,
-      onSeek: audio => { if (!adActiveRef.current) nextAdAtRef.current = nextAdMark(audio.currentTime); },
+      onSeek: audio => { syncMusicClock(audio); if (!adActiveRef.current) nextAdAtRef.current = nextAdMark(audio.currentTime); },
     });
     engineRef.current = engine;
     updateMusicVolume();

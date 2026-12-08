@@ -5,7 +5,12 @@ import vm from 'node:vm';
 import {parseFeed, deduplicate, SOURCES, madridDay, parseAgenda, applyVerifiedAgendaBackup} from '../functions/api/news.js';
 const module = {exports:{}};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/lib/continuousAudio.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{module,exports:module.exports,Date,setTimeout,clearTimeout,setInterval,clearInterval});
-const {ContinuousAudio}=module.exports;
+const {ContinuousAudio,readMusicClock}=module.exports;
+assert.equal(readMusicClock({currentTime:71.87,duration:203.14},202).progress,71);
+assert.equal(readMusicClock({currentTime:71.87,duration:Infinity},202).duration,202);
+assert.equal(readMusicClock({currentTime:0,duration:203.14},202).duration,204);
+assert.equal(readMusicClock({currentTime:NaN,duration:NaN},204).progress,0);
+console.log('PASS: actual music clock and decoded duration with metadata fallback');
 class MockAudio extends EventTarget {
   src=''; volume=0; paused=true; readyState=4; currentTime=0; ended=false; seeking=false; error=null; loads=0; plays=0; fail=false;
   load(){this.loads++;this.currentTime=0;this.ended=false;this.error=null;}
@@ -59,3 +64,14 @@ const fallbackNews={url:'https://utreraaldia.com/utrera-vive-la-navidad-del-8-al
 const backup=[{...fallbackNews}]; applyVerifiedAgendaBackup(backup,Date.parse('2026-12-08T10:00:00Z'));assert.equal(backup[0].agenda.length,8);
 const expired=[{...fallbackNews}];applyVerifiedAgendaBackup(expired,Date.parse('2026-12-09T10:00:00Z'));assert.equal(expired[0].agenda,undefined);
 console.log('PASS: checked agenda backup is bound to the exact article and Madrid publication date');
+
+// Deterministic watchdog simulation: a stream that declares playing but never
+// advances is recovered once, even if it emits no waiting/stalled event.
+const fakeTimers=new Map();let timerId=0;let mono=0;
+const clockModule={exports:{}};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/lib/continuousAudio.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{module:clockModule,exports:clockModule.exports,Date,setTimeout:(fn,ms)=>{const id=++timerId;fakeTimers.set(id,{fn,at:mono+ms});return id;},clearTimeout:id=>fakeTimers.delete(id),setInterval,clearInterval});
+function advanceClock(ms){const end=mono+ms;while(true){const next=[...fakeTimers].sort((a,b)=>a[1].at-b[1].at)[0];if(!next||next[1].at>end)break;mono=next[1].at;fakeTimers.delete(next[0]);next[1].fn();}mono=end;}
+let watchdogIndex=0,watchdogErrors=0;const wdDecks=[],wdHeard=[];
+const watchdog=new clockModule.exports.ContinuousAudio({peek:()=>tracks[watchdogIndex]??null,take:()=>tracks[watchdogIndex++]??null,onTrack:t=>wdHeard.push(t.id),onPlaying:()=>{},onError:()=>watchdogErrors++,onTime:()=>{},onSeek:()=>{}},()=>{const d=new MockAudio();wdDecks.push(d);return d;});
+watchdog.start();advanceClock(7000);wdDecks[0].currentTime=4;wdDecks[0].dispatchEvent(new Event('timeupdate'));advanceClock(7000);assert.equal(watchdogErrors,0);advanceClock(1100);assert.equal(watchdogErrors,1);assert.deepEqual(wdHeard,['a','b']);watchdog.dispose();assert.equal(fakeTimers.size,0);
+console.log('PASS: music clock watchdog detects silent stalls, resets on real progress, recovers once');

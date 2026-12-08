@@ -1,5 +1,10 @@
 /** Two independent audio decks. Preload without consuming the queue; only the
  * elected deck can advance it. All failures converge on one generation guard. */
+// Read only actual media time. Catalog metadata is fallback until the decoder knows duration.
+export function readMusicClock(audio: Pick<HTMLAudioElement,'currentTime'|'duration'>, previousDuration:number){
+  return {progress:Number.isFinite(audio.currentTime)&&audio.currentTime>=0?Math.floor(audio.currentTime):0,
+    duration:Number.isFinite(audio.duration)&&audio.duration>0?Math.ceil(audio.duration):previousDuration};
+}
 export type AudioTrack = { id: string; url: string };
 export type AudioHooks = {
   peek: () => AudioTrack | null;
@@ -87,9 +92,9 @@ export class ContinuousAudio {
     };
     let lastPosition = deck.currentTime;
     const events: Record<string, EventListener> = {
-      playing: () => { if (valid()) { this.clearTimer(); this.failures = 0; this.hooks.onPlaying(true); this.preload(); } },
-      timeupdate: () => { if (valid() && !deck.paused && deck.readyState >= 2 && !deck.seeking) { if (deck.currentTime > lastPosition + .01) { this.clearTimer(); lastPosition = deck.currentTime; } this.hooks.onTime(deck); } },
-      seeked: () => { if (valid()) { lastPosition = deck.currentTime; this.hooks.onSeek(deck); } },
+      playing: () => { if (valid()) { arm('La reproducción no avanzó durante ocho segundos.', 8000); this.failures = 0; this.hooks.onPlaying(true); this.preload(); } },
+      timeupdate: () => { if (valid() && !deck.paused && deck.readyState >= 2 && !deck.seeking) { if (deck.currentTime > lastPosition + .01) { arm('La reproducción no avanzó durante ocho segundos.', 8000); lastPosition = deck.currentTime; } this.hooks.onTime(deck); } },
+      seeked: () => { if (valid()) { lastPosition = deck.currentTime; arm('La reproducción no avanzó tras cambiar de posición.', 8000); this.hooks.onSeek(deck); } },
       waiting: () => { if (valid() && this.timer === null) arm('La conexión de audio dejó de entregar datos.', 6000); },
       stalled: () => { if (valid() && deck.readyState < 3 && this.timer === null) arm('La conexión de audio se interrumpió.', 6000); },
       ended: () => { if (valid()) this.advance(); },
