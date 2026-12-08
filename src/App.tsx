@@ -339,8 +339,7 @@ function App() {
 
   function startNews() {
     const pending = newsPendingRef.current;
-    if (!pending || adActiveRef.current || newsActiveRef.current) return;
-    newsPendingRef.current = null;
+    if (!pending || adActiveRef.current || newsActiveRef.current || newsSlotRef.current !== Math.floor(Date.now()/NEWS_INTERVAL_MS) || Date.now()%NEWS_INTERVAL_MS >= 5000 || emittedSlotRef.current === newsSlotRef.current) return;
     if (!pending.sources.length) return;
     const state = useRadioStore.getState();
     if (state.isMuted || !ttsEnabledRef.current || !state.isPlaying) return;
@@ -363,17 +362,19 @@ function App() {
   useEffect(() => {
     let lastSlot = -1; let retryAfter = 0; let busy = false; let disposed = false; let controller: AbortController | null = null;
     async function tick() {
-      const slot = Math.floor(Date.now()/NEWS_INTERVAL_MS)+1;
+      const now = Date.now(); const phase = now % NEWS_INTERVAL_MS;
+      if (phase < NEWS_INTERVAL_MS - 90000) return;
+      const slot = Math.floor(now/NEWS_INTERVAL_MS)+1;
       if(busy || lastSlot===slot || Date.now()<retryAfter) return;
       busy=true;controller=new AbortController();const timeout=setTimeout(()=>controller?.abort(),25000);
       try {
         const response=await fetch('/api/news',{signal:controller.signal,cache:'no-store'});
         if(!response.ok)throw Error('HTTP '+response.status);
         const payload = await response.json() as {items:NewsItem[];sources:SourceHealth[]};
-        if(disposed)return;
+        if(disposed || Math.floor(Date.now()/NEWS_INTERVAL_MS)>=slot)return;
         if(!payload.sources.some(x=>x.status==='ok'))throw Error('Fuentes temporalmente inaccesibles');
         lastSlot=slot;retryAfter=0;
-        const bulletin=buildLocalBulletin(payload.items,Date.now(),145);
+        const bulletin=buildLocalBulletin(payload.items,slot*NEWS_INTERVAL_MS,145);
         setNews(bulletin);setNewsSources(payload.sources);
         newsSlotRef.current = slot;
         newsPendingRef.current = bulletin.sources.length && ttsEnabledRef.current ? bulletin : null;
