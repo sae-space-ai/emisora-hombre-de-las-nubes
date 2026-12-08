@@ -30,7 +30,8 @@ import {
   ScheduleBlock,
 } from './lib/scheduler';
 import { initTTS, speak, speakStationID, stopSpeaking, isTTSAvailable } from './lib/tts';
-import { initTTSSystem, unlockTTS, speakAd, speakBulletin, stopTTS } from './lib/ttsService';
+import { subscribeVoice } from './lib/neuralVoice';
+import { initTTSSystem, unlockTTS, speakAd, speakBulletin, stopTTS, isTTSReady } from './lib/ttsService';
 import { adScheduler } from './lib/adScheduler';
 import { AD_INTERVAL_SECONDS, AD_SPOT_DURATION_MS, AD_SPOT_WATCHDOG_MS, nextAdMark, isAdDue } from './lib/adTiming';
 import { useRadioStore } from './store/useRadioStore';
@@ -86,6 +87,8 @@ function App() {
   const newsStopRef = useRef<(() => void) | null>(null);
   const adStopRef = useRef<(() => void) | null>(null);
   const [news, setNews] = useState<Bulletin | null>(null);
+  const [voiceStatusText, setVoiceStatusText] = useState('Voz: se prepara al iniciar la radio');
+  useEffect(() => subscribeVoice((status, progress) => setVoiceStatusText(status === 'ready' ? 'Voz femenina local preparada · español de España' : status === 'loading' ? 'Preparando voz local · ' + progress + '%' : status === 'failed' ? 'Voz local no disponible; la música continúa' : 'Voz: se prepara al iniciar la radio')), []);
   const [newsStatus, setNewsStatus] = useState('En espera del primer informativo');
   const [newsSources, setNewsSources] = useState<SourceHealth[]>([]);
   const [newsPlaying, setNewsPlaying] = useState(false);
@@ -240,6 +243,7 @@ function App() {
   // ========================================================================
   const handleMusicTimeUpdate = (audio: HTMLAudioElement) => {
     const state = useRadioStore.getState();
+    if (!isTTSReady()) return;
     if (newsPendingRef.current && !adActiveRef.current && !newsActiveRef.current && ttsEnabledRef.current && !state.isMuted) {
       startNews(); return;
     }
@@ -531,7 +535,7 @@ function App() {
               <Fonoteca tracks={catalog} />
               <section className="bg-white/[0.03] rounded-2xl border border-white/10 p-5 space-y-3" aria-label="Informativo local">
                 <div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">Informativo · Utrera y comarca</h2><span className={'text-xs rounded-full px-3 py-1 '+(newsPlaying?'bg-red-600':'bg-white/10')}>{newsPlaying?'EN ANTENA':'Cada 15 min'}</span></div>
-                <p className="text-sm text-purple-200" aria-live="polite">{newsStatus}</p>
+                <p className="text-sm text-purple-200" aria-live="polite">{newsStatus}</p><p className="text-xs text-white/60" aria-live="polite">{voiceStatusText}</p><p className="text-xs text-white/40">Voz local Piper · MLS 10246 · CC BY 4.0</p>
                 {news && <p className="text-xs text-white/50">{news.sources.length} noticias de hoy · {Math.floor(news.estimatedSeconds/60)} min {news.estimatedSeconds%60} s estimados · zona horaria de Madrid</p>}
                 <ul className="space-y-2">{news?.sources.map(item=><li key={item.url} className="border-t border-white/10 pt-2"><a href={item.url} target="_blank" rel="noreferrer" className="text-sm text-indigo-200 hover:underline">{item.title}</a><p className="text-xs text-white/50">{item.source} · {new Date(item.publishedAt).toLocaleTimeString('es-ES',{timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit'})}</p>{item.relatedSources?.map(r=><a key={r.url} href={r.url} target="_blank" rel="noreferrer" className="block text-xs text-indigo-300">Relacionado: {r.source}</a>)}</li>)}</ul>
                 {newsSources.length>0&&<details className="text-xs text-white/50"><summary className="cursor-pointer">Estado de las fuentes</summary>{newsSources.map(x=><p key={x.source} className="mt-1">{x.source}: {x.status==='ok'?x.count+' de hoy':x.status==='not_connected'?'sin acceso conectado':'no disponible'}</p>)}</details>}
