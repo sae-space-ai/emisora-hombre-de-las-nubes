@@ -47,20 +47,31 @@ function themeFor(title:string):Theme {
 }
 const ends = (s: string) => /[.!?…]$/.test(s) ? s : s+'.';
 const clean = (s:string) => s.replace(/\s+/g,' ').trim();
-const leads = ['Abrimos este capítulo de la actualidad con una información que merece ser conocida.', 'Continuamos el examen de la actualidad de Utrera y su comarca.', 'Un nuevo asunto nos lleva a considerar la vida cotidiana de nuestro territorio.'];
+const leads:Record<Theme,string[]> = {
+  culture:['La cultura ocupa ahora nuestra atención.','En el espacio de la creación artística, encontramos otra noticia que merece nuestra atención.','La mirada hacia nuestra actualidad cultural nos conduce a un nuevo acontecimiento.'],
+  community:['Nos detenemos en la vida de nuestra comunidad.','En el tejido cotidiano de nuestro pueblo, también tienen lugar noticias que hablan de la vida compartida.','La actualidad local nos devuelve ahora al ámbito de las tradiciones y de la convivencia.'],
+  economy:['En el ámbito económico y del desarrollo territorial, prestamos atención a los hechos.','La actualidad económica de nuestra comarca merece igualmente una consideración detenida.','Nos acercamos a otra información vinculada al desarrollo de nuestro territorio.'],
+  public:['Volvemos la mirada hacia la esfera de lo público.','En el ámbito de los servicios y de las instituciones, conviene detenerse en esta información.','Prestamos ahora atención a una noticia relativa a la gestión de la vida común.'],
+  education:['La educación merece un lugar propio en la actualidad de nuestra comarca.','Nos acercamos a otra información que concierne al ámbito educativo.','De la actualidad educativa recogemos la siguiente información.'],
+  sport:['Pasamos a la actualidad deportiva.','En el ámbito deportivo, encontramos otra noticia de interés.','El deporte de nuestra comarca ocupa ahora nuestra atención.'],
+  safety:['En materia de seguridad y sucesos, la precisión exige especial atención.','Recogemos ahora una información de sucesos con la cautela que exige su naturaleza.','Pasamos a otra información que requiere una exposición rigurosa de los hechos.'],
+  general:['Abrimos este capítulo de la actualidad con una información que merece ser conocida.','Continuamos el examen de la actualidad de Utrera y su comarca.','Un nuevo asunto nos lleva a considerar la vida cotidiana de nuestro territorio.'],
+};
 export function narrateStory(item:NewsItem,index:number):string {
   const theme=themeFor(item.title);
   const frame=themes[theme];
-  const lead=theme==='general'?leads[index%leads.length]:frame.lead;
+  const lead=leads[theme][index%leads[theme].length];
   const title=ends(clean(item.title));
   let summary=clean(item.summary);
+  const credit=summary.search(/\s+(?:Fotografías?|Créditos fotográficos|Foto:|Imagen:)(?:\s|:)/i);
+  if(credit>35) summary=summary.slice(0,credit).trim();
   if (normalize(summary).startsWith(normalize(clean(item.title)))) summary=summary.slice(clean(item.title).length).replace(/^[\s.,;:–-]+/,'');
   const sameTitle=normalize(clean(item.summary)).replace(/[.!?…]+$/,'')===normalize(clean(item.title)).replace(/[.!?…]+$/,'');
   const attribution=item.platform==='youtube' ? `${item.source} ha publicado hoy un vídeo con este titular: ${title}` : `Según informa ${item.source}: ${title}`;
-  const detail=summary&&!sameTitle ? `${item.platform==='youtube'?'La descripción publicada por el canal señala':'La información publicada añade'}: ${ends(summary)}` : '';
+  const detail=summary&&!sameTitle ? `${item.platform==='youtube'?'De acuerdo con la descripción facilitada por el canal':'El medio aporta estos detalles'}: ${ends(summary)}` : '';
   const related=item.relatedSources?.length ? 'También figura información relacionada en '+[...new Set(item.relatedSources.map(r=>r.source))].join(', ')+'.' : '';
   // Reflections are visibly and audibly separated from sourced facts.
-  const editorial='Desde nuestra perspectiva editorial: '+frame.reflections[index%frame.reflections.length];
+  const editorial=['Desde nuestra perspectiva editorial: ','Como reflexión editorial, cabe señalar lo siguiente. ','Nuestra lectura editorial de esta información es la siguiente. '][index%3]+frame.reflections[index%frame.reflections.length];
   return [lead,attribution,detail,related,editorial].filter(Boolean).join(' ');
 }
 export function buildLocalBulletin(items: NewsItem[], now = Date.now(), wordsPerMinute = 145) {
