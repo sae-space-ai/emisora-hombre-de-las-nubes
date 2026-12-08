@@ -7,6 +7,7 @@ export type AudioHooks = {
   onTrack: (track: AudioTrack) => void;
   onPlaying: (playing: boolean) => void;
   onError: (message: string) => void;
+  onAutoplayBlocked?: () => void;
   onTime: (audio: HTMLAudioElement) => void;
   onSeek: (audio: HTMLAudioElement) => void;
 };
@@ -100,7 +101,7 @@ export class ContinuousAudio {
       arm('La pista no comenzó a reproducirse a tiempo.', 8000);
       try { void deck.play().catch(err => {
         if (!valid()) return;
-        if (err?.name === 'NotAllowedError') { this.pause(); this.hooks.onError('Pulsa Reproducir para autorizar el audio.'); }
+        if (err?.name === 'NotAllowedError') { this.pause(); this.hooks.onAutoplayBlocked?.(); }
         else recover('Falló el inicio de la pista.');
       }); } catch { recover('Falló el inicio de la pista.'); }
     };

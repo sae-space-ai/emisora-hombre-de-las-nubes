@@ -46,11 +46,11 @@ export default function RadioPlayer({ audioRef, onStartStation, onAdvance, onPla
             <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 24 24">
               <path d="M8 5v14l11-7z" />
             </svg>
-            Iniciar Emisora
+            Escuchar emisora
           </span>
         </button>
         <p className="text-xs text-white/30 mt-3">
-          Pulsa para activar el audio y comenzar la reproducción autónoma
+          Emisora disponible. Pulsa para activar el sonido si tu navegador lo requiere.
         </p>
       </div>
     );
@@ -125,6 +125,7 @@ export default function RadioPlayer({ audioRef, onStartStation, onAdvance, onPla
         </button>
       </div>
 
+      {!isPlaying && <p className="text-center text-xs text-white/60">Emisora disponible · pulsa Reproducir para escuchar.</p>}
       {/* Control de volumen */}
       <div className="flex items-center justify-center gap-3">
         <button onClick={toggleMute} className="p-1.5 hover:bg-white/5 rounded-full transition-colors">

@@ -54,6 +54,12 @@ function App() {
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [loadingMessage, setLoadingMessage] = useState('Conectando con Audius...');
   const [isReady, setIsReady] = useState(false);
+  const [online, setOnline] = useState(() => navigator.onLine);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener('online', update); window.addEventListener('offline', update);
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
+  }, []);
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [lastBlockName, setLastBlockName] = useState('');
   // La publicidad depende únicamente del avance real del audio.
@@ -328,7 +334,7 @@ function App() {
     newsActiveRef.current = true;
     setNewsPlaying(true);
     setNewsStatus('Preparando locución del informativo');
-    const script = pending.meetsMinimum ? pending.script : pending.script.replace('Hasta aquí nuestro informativo.', 'Estas son las noticias verificables disponibles en esta edición. Continuamos con música.');
+    const script = pending.script;
     const finish = (ok: boolean, seconds: number) => {
       if (!newsActiveRef.current) return;
       newsActiveRef.current = false; duckActiveRef.current = false; newsStopRef.current = null;
@@ -343,7 +349,7 @@ function App() {
     let lastSlot = -1; let retryAfter = 0; let busy = false; let disposed = false; let controller: AbortController | null = null;
     async function tick() {
       const slot = Math.floor(Date.now()/NEWS_INTERVAL_MS);
-      if(!startedRef.current || busy || lastSlot===slot || Date.now()<retryAfter) return;
+      if(busy || lastSlot===slot || Date.now()<retryAfter) return;
       busy=true;controller=new AbortController();const timeout=setTimeout(()=>controller?.abort(),25000);
       try {
         const response=await fetch('/api/news',{signal:controller.signal,cache:'no-store'});
@@ -359,6 +365,7 @@ function App() {
       } catch { if(!disposed){retryAfter=Date.now()+30000;setNewsStatus('Fuentes temporalmente no disponibles · nuevo intento en 30 s');} }
       finally{clearTimeout(timeout);busy=false;}
     }
+    void tick();
     const timer=setInterval(()=>void tick(),3000);
     return ()=>{disposed=true;clearInterval(timer);controller?.abort();newsPendingRef.current=null;newsStopRef.current?.();};
   },[]);
@@ -379,7 +386,8 @@ function App() {
         state.setIsPlaying(false);
         updateMusicVolume();
       },
-      onPlaying: playing => {const state=useRadioStore.getState();state.setIsPlaying(playing);if(playing&&state.error)state.setError(null);},
+      onPlaying: playing => {const state=useRadioStore.getState();state.setIsPlaying(playing);if(playing){if(state.error)state.setError(null);void unlockTTS().catch(()=>{});}},
+      onAutoplayBlocked: () => logSystem('Reproducción automática limitada por el navegador; emisora disponible ONLINE'),
       onError: message => { const state = useRadioStore.getState(); state.incrementErrorCount(); state.setError(message); },
       onTime: handleMusicTimeUpdate,
       onSeek: audio => { if (!adActiveRef.current) nextAdAtRef.current = nextAdMark(audio.currentTime); },
@@ -392,28 +400,26 @@ function App() {
   // ========================================================================
   // INICIAR EMISORA (requiere interacción del usuario para autoplay)
   // ========================================================================
-  const handleStartStation = useCallback(async () => {
+  const startStation = useCallback((userGesture: boolean) => {
     if (!isCatalogLoaded) return;
-
-    logSystem('Usuario inició la emisora');
-
-    // El stream necesita iniciarse de forma inmediata con el clic del oyente.
-    // Esperar el sintetizador de voz provoca bloqueos/autoplay denegado.
-    if (startedRef.current) return;
+    if (userGesture) void unlockTTS().catch(err => logError('No pudo desbloquearse TTS', err));
+    if (startedRef.current) {
+      if (userGesture) engineRef.current?.resume();
+      return;
+    }
     startedRef.current = true;
-
-    // Generar cola inicial
     const block = getCurrentBlock();
     store.setCurrentBlock(block);
     setLastBlockName(block.name);
-
     const initialQueue = generateQueue(catalogRef.current, albumsRef.current, block);
     store.setQueue(initialQueue);
-
-    // Iniciar audio sin esperar una locución potencialmente bloqueada.
     engineRef.current?.start();
-    void unlockTTS().catch(err => logError('No pudo desbloquearse TTS', err));
-  }, [isCatalogLoaded, handleAdvance]);
+    logSystem(userGesture ? 'Usuario activó la escucha' : 'Emisora ONLINE: intento de reproducción automática');
+  }, [isCatalogLoaded]);
+  const handleStartStation = useCallback(() => startStation(true), [startStation]);
+  useEffect(() => {
+    if (isReady && isCatalogLoaded && online && !startedRef.current) startStation(false);
+  }, [isReady, isCatalogLoaded, online, startStation]);
 
   // ========================================================================
   // PERSISTIR ESTADO
@@ -457,6 +463,7 @@ function App() {
             </div>
           </div>
           <h2 className="text-lg font-semibold text-purple-200 mb-2">Radio El Hombre de las Nubes</h2>
+          <div role="status" className={`inline-flex items-center gap-2 mb-3 rounded-full border px-3 py-1 text-xs font-bold ${online ? "border-emerald-500/40 text-emerald-300 bg-emerald-500/10" : "border-amber-500/40 text-amber-300 bg-amber-500/10"}`}><span className="w-2 h-2 rounded-full bg-current"/>{online ? "ONLINE" : "SIN CONEXIÓN"}</div>
           <p className="text-sm text-purple-400/60 mb-6">{loadingMessage}</p>
           <div className="w-full h-1.5 bg-white/5 rounded-full overflow-hidden">
             <div
@@ -495,7 +502,7 @@ function App() {
       </div>
 
       <div className="relative z-10 max-w-6xl mx-auto">
-        <StationHeader />
+        <StationHeader online={online} />
 
         <div className="px-4 md:px-8 pb-8">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -507,7 +514,7 @@ function App() {
                     audioRef={audioRef}
                     onStartStation={handleStartStation}
                     onAdvance={handleAdvance}
-                    onPlayPause={() => { const engine=engineRef.current; if (useRadioStore.getState().isPlaying) {newsStopRef.current?.();adStopRef.current?.();engine?.pause();} else {engine?.resume();void unlockTTS();} }}
+                    onPlayPause={() => { const engine=engineRef.current; if (useRadioStore.getState().isPlaying) {newsStopRef.current?.();adStopRef.current?.();engine?.pause();} else {void unlockTTS();engine?.resume();} }}
                   />
                 {/* Now Playing / TTS */}
                 <div className="mt-6 pt-4 border-t border-white/5">
@@ -539,6 +546,7 @@ function App() {
                 <p className="text-sm text-purple-200" aria-live="polite">{newsStatus}</p><p className="text-xs text-white/60" aria-live="polite">{voiceStatusText}</p><p className="text-xs text-white/40">Voz local Piper · MLS 10246 · CC BY 4.0</p>
                 {news && <p className="text-xs text-white/50">{news.sources.length} noticias de hoy · {Math.floor(news.estimatedSeconds/60)} min {news.estimatedSeconds%60} s estimados · zona horaria de Madrid</p>}
                 <ul className="space-y-2">{news?.sources.map(item=><li key={item.url} className="border-t border-white/10 pt-2"><a href={item.url} target="_blank" rel="noreferrer" className="text-sm text-indigo-200 hover:underline">{item.title}</a><p className="text-xs text-white/50">{item.source} · {new Date(item.publishedAt).toLocaleTimeString('es-ES',{timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit'})}</p>{item.relatedSources?.map(r=><a key={r.url} href={r.url} target="_blank" rel="noreferrer" className="block text-xs text-indigo-300">Relacionado: {r.source}</a>)}</li>)}</ul>
+                {news && news.sources.length>0 && <details className="rounded-xl bg-white/[0.03] border border-white/10 p-3 text-sm text-purple-100"><summary className="cursor-pointer font-semibold">Leer la locución · Línea de Resonancia</summary><p className="text-xs text-white/50 mt-2">Guion adaptado al registro editorial de Manuel Gago Fernández. Los datos se atribuyen a las fuentes; las reflexiones se distinguen expresamente.</p><div className="mt-3 space-y-3">{news.script.split(/\n+/).filter(Boolean).map((part,i)=><p key={i} className="leading-relaxed">{part}</p>)}</div></details>}
                 {newsSources.length>0&&<details className="text-xs text-white/50"><summary className="cursor-pointer">Estado de las fuentes</summary>{newsSources.map(x=><p key={x.source} className="mt-1">{x.source}: {x.status==='ok'?x.count+' de hoy':x.status==='not_connected'?'sin acceso conectado':'no disponible'}</p>)}</details>}
               </section>
             </div>

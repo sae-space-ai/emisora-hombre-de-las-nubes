@@ -14,6 +14,7 @@ const pending = new Map<number, {resolve: (v: AudioBuffer) => void; reject: (e: 
 const listeners = new Set<(status: Status, progress: number) => void>();
 function notify() { for (const listener of listeners) listener(status,progress); }
 export function voiceStatus() { return status; }
+export function neuralPlaybackReady() { return status==='ready' && context?.state==='running'; }
 export function subscribeVoice(listener: (s: Status, p: number)=>void) { listeners.add(listener); listener(status,progress); return () => {listeners.delete(listener);}; }
 function fail(reason: string) {
   status='failed'; if(warmTimer) clearTimeout(warmTimer);
@@ -22,11 +23,11 @@ function fail(reason: string) {
   pending.clear(); notify();
 }
 export function warmNeuralVoice() {
-  if(status==='loading'||status==='ready')return;
   try {
     context ??= new AudioContext();
-    // Call resume synchronously during user interaction.
+    // Resume even if the model was already loaded before the listener clicked.
     void context.resume().catch(()=>{});
+    if(status==='loading'||status==='ready')return;
     status='loading'; progress=0; notify();
     worker=new Worker(new URL('./voice.worker.ts',import.meta.url),{type:'module'});
     worker.onmessage=({data})=>{

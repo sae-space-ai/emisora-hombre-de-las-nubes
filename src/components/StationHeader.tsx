@@ -5,9 +5,9 @@
 import { useRadioStore } from '../store/useRadioStore';
 import { getCurrentDayName, getCurrentTimeString } from '../lib/scheduler';
 
-export default function StationHeader() {
-  const { status, catalog, tracksPlayedCount } = useRadioStore();
-  const isLive = status === 'playing' || status === 'tts';
+export default function StationHeader({ online = true, loading = false }: { online?: boolean; loading?: boolean }) {
+  const { isPlaying, isTTSPlaying, catalog, tracksPlayedCount } = useRadioStore();
+  const isLive = isPlaying || isTTSPlaying;
 
   return (
     <header className="relative overflow-hidden">
@@ -34,11 +34,14 @@ export default function StationHeader() {
           </div>
 
           <div className="flex items-center gap-3 md:gap-4">
-            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full border transition-all ${
-              isLive ? 'bg-red-500/10 border-red-500/30 text-red-300' : 'bg-white/5 border-white/10 text-white/40'
-            }`}>
-              <div className={`w-2 h-2 rounded-full ${isLive ? 'bg-red-500 animate-pulse' : 'bg-white/20'}`}></div>
-              <span className="text-xs font-bold tracking-wider">{isLive ? 'EN VIVO' : 'OFFLINE'}</span>
+            <div className="flex flex-col items-start gap-1">
+              <div role="status" aria-label="Estado de conexión de la emisora" className={`flex items-center gap-2 px-3 py-1.5 rounded-full border transition-all ${online ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-amber-500/10 border-amber-500/30 text-amber-300'}`}>
+                <div className={`w-2 h-2 rounded-full ${online ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`}></div>
+                <span className="text-xs font-bold tracking-wider">{online ? 'ONLINE' : 'SIN CONEXIÓN'}</span>
+              </div>
+              <span className={`text-[11px] font-medium ${isLive ? 'text-red-300' : 'text-white/60'}`}>
+                {isLive ? '● EN VIVO · Audio activo' : loading ? 'Preparando programación' : 'Audio listo · pulsa para escuchar'}
+              </span>
             </div>
 
             <div className="hidden md:flex items-center gap-2 text-xs text-white/40">
