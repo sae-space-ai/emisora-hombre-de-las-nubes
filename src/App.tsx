@@ -228,6 +228,7 @@ function App() {
       adTimerRef.current = null;
       adWatchdogRef.current = null;
       stopTTS();
+      if (audioRef.current) audioRef.current.volume = stateBeforeAdvance.isMuted ? 0 : stateBeforeAdvance.volume;
       stateBeforeAdvance.setCurrentAd(null);
       stateBeforeAdvance.setIsPlayingAd(false);
     }
@@ -319,8 +320,7 @@ function App() {
 
     const generation = ++adGenerationRef.current;
     adActiveRef.current = true;
-    audio.pause(); // Conserva el segundo exacto de la canción
-    state.setIsPlaying(false);
+    audio.volume = state.isMuted ? 0 : state.volume * 0.18; // Ducking: la música continúa
     state.setCurrentAd(advertiser);
     state.setIsPlayingAd(true);
     state.incrementAdPlayCount();
@@ -336,16 +336,8 @@ function App() {
       const latest = useRadioStore.getState();
       latest.setIsPlayingAd(false);
       latest.setCurrentAd(null);
-      if (latest.currentTrack?.id === state.currentTrack?.id) {
-        audio.play().then(() => {
-          useRadioStore.getState().setIsPlaying(true);
-          logSystem(`Cuña terminada: canción reanudada en ${audio.currentTime.toFixed(2)} s`);
-        }).catch(err => {
-          logError('No se pudo reanudar la pista tras la cuña', err);
-          useRadioStore.getState().setIsPlaying(false);
-          useRadioStore.getState().setError('Pulsa Reproducir para reanudar después de la cuña.');
-        });
-      }
+      audio.volume = latest.isMuted ? 0 : latest.volume;
+      logSystem('Cuña terminada: volumen musical restaurado sin interrupción');
     };
 
     // La cuña debe durar AL MENOS 15 segundos. La canción solo se reanuda
@@ -670,7 +662,7 @@ function App() {
                   </div>
                   <div className="flex justify-between text-[10px]">
                     <span className="text-white/30">Intervalo</span>
-                    <span className="text-white/50 font-mono">cada 10 s de canción · cuña ≥15 s</span>
+                    <span className="text-white/50 font-mono">cada 10 s de canción · cuña superpuesta ≥15 s</span>
                   </div>
                 </div>
               </div>
