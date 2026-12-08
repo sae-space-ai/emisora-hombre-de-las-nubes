@@ -220,18 +220,6 @@ function App() {
 
     // Usar siempre el estado actual, no la instantánea del último render.
     const stateBeforeAdvance = useRadioStore.getState();
-    if (adActiveRef.current) {
-      ++adGenerationRef.current;
-      adActiveRef.current = false;
-      if (adTimerRef.current) clearTimeout(adTimerRef.current);
-      if (adWatchdogRef.current) clearTimeout(adWatchdogRef.current);
-      adTimerRef.current = null;
-      adWatchdogRef.current = null;
-      stopTTS();
-      if (audioRef.current) audioRef.current.volume = stateBeforeAdvance.isMuted ? 0 : stateBeforeAdvance.volume;
-      stateBeforeAdvance.setCurrentAd(null);
-      stateBeforeAdvance.setIsPlayingAd(false);
-    }
     if (stateBeforeAdvance.currentTrack?.id === previousTrackRef.current) {
       stateBeforeAdvance.markTrackPlayed(previousTrackRef.current!);
       previousTrackRef.current = null;
@@ -247,20 +235,8 @@ function App() {
 
     // Procesar el siguiente item
     if (nextItem.type === 'tts') {
-      // Siguiente es TTS
-      store.setCurrentTTS(nextItem.message);
-      if (ttsEnabledRef.current && isTTSAvailable()) {
-        await speak(nextItem.message, {
-          rate: 0.9,
-          onEnd: () => {
-            // Después del TTS, avanzar al siguiente (que será track)
-            handleAdvance();
-          },
-        });
-      } else {
-        // TTS no disponible, saltar
-        setTimeout(() => handleAdvance(), 500);
-      }
+      // Avoid silent gaps from standalone station announcements.
+      setTimeout(() => handleAdvance(), 0);
     } else if (nextItem.type === 'ad') {
       // Compatibilidad con colas antiguas; los anuncios ahora solo son por tiempo.
       setTimeout(() => handleAdvance(), 0);
@@ -268,10 +244,7 @@ function App() {
       nextAdAtRef.current = AD_INTERVAL_SECONDS;
       // Siguiente es track
       // TTS de transición antes de la pista
-      if (ttsEnabledRef.current && isTTSAvailable() && tracksPlayedCount > 0 && tracksPlayedCount % 5 === 0) {
-        store.setCurrentTTS('');
-        await speakStationID();
-      }
+      // Station announcements must not delay music playback.
 
       useRadioStore.getState().setCurrentTrack(nextItem.track);
       const updatedState = useRadioStore.getState();
@@ -285,7 +258,7 @@ function App() {
         }
         previousTrackRef.current = nextItem.track.id;
         audio.src = updatedState.streamUrl;
-        audio.volume = updatedState.isMuted ? 0 : updatedState.volume;
+        audio.volume = updatedState.isMuted ? 0 : updatedState.volume * (adActiveRef.current ? 0.18 : 1);
         try {
           await audio.play();
           useRadioStore.getState().setIsPlaying(true);
@@ -526,7 +499,7 @@ function App() {
         onError={(e) => {
           logError('Error de audio', { error: e });
           useRadioStore.getState().incrementErrorCount();
-          if (!adActiveRef.current) setTimeout(() => handleAdvance(), 1000);
+          setTimeout(() => handleAdvance(), 1000);
         }}
         onPlaying={() => {
           // Cancelar timeout cuando empieza a sonar
