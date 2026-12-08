@@ -37,8 +37,8 @@ export default function RadioPlayer({ audioRef, onStartStation, onAdvance }: Rad
   // ========================================================================
   useEffect(() => {
     const audio = audioRef.current;
-    if (audio && !isPlayingAd) {
-      audio.volume = isMuted ? 0 : volume;
+    if (audio) {
+      audio.volume = isMuted ? 0 : volume * (isPlayingAd ? 0.18 : 1);
     }
   }, [volume, isMuted, isPlayingAd, audioRef]);
 
