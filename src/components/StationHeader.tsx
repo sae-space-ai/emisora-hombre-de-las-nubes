@@ -2,10 +2,11 @@
  * StationHeader - Cabecera con indicador EN VIVO
  */
 
+import VisitCounter from './VisitCounter';
 import { useRadioStore } from '../store/useRadioStore';
 import { getCurrentDayName, getCurrentTimeString } from '../lib/scheduler';
 
-export default function StationHeader({ online = true, loading = false }: { online?: boolean; loading?: boolean }) {
+export default function StationHeader({ online = true, loading = false, visits }: { online?: boolean; loading?: boolean; visits:{total:number|null;error:boolean} }) {
   const { isPlaying, isTTSPlaying, catalog, tracksPlayedCount } = useRadioStore();
   const isLive = isPlaying || isTTSPlaying;
 
@@ -33,7 +34,8 @@ export default function StationHeader({ online = true, loading = false }: { onli
             </div>
           </div>
 
-          <div className="flex items-center gap-3 md:gap-4">
+          <div className="flex items-center flex-wrap gap-3 md:gap-4">
+            <VisitCounter {...visits}/>
             <div className="flex flex-col items-start gap-1">
               <div role="status" aria-label="Estado de conexión de la emisora" className={`flex items-center gap-2 px-3 py-1.5 rounded-full border transition-all ${online ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-amber-500/10 border-amber-500/30 text-amber-300'}`}>
                 <div className={`w-2 h-2 rounded-full ${online ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`}></div>

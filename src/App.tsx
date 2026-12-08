@@ -38,6 +38,8 @@ import { useRadioStore } from './store/useRadioStore';
 import { logSystem, logTrack, logTTS, logError, logQueue } from './lib/logger';
 import { saveCatalog, loadCatalog, saveRadioState, loadRadioState } from './lib/persistence';
 import Fonoteca from './components/Fonoteca';
+import {useVisitCounter} from './lib/useVisitCounter';
+import VisitCounter from './components/VisitCounter';
 import StationHeader from './components/StationHeader';
 import NowPlaying from './components/NowPlaying';
 import RadioPlayer from './components/RadioPlayer';
@@ -54,6 +56,7 @@ function App() {
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [loadingMessage, setLoadingMessage] = useState('Conectando con Audius...');
   const [isReady, setIsReady] = useState(false);
+  const visits=useVisitCounter();
   const [online, setOnline] = useState(() => navigator.onLine);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -473,6 +476,7 @@ function App() {
           </div>
           <h2 className="text-lg font-semibold text-purple-200 mb-2">Radio El Hombre de las Nubes</h2>
           <div role="status" className={`inline-flex items-center gap-2 mb-3 rounded-full border px-3 py-1 text-xs font-bold ${online ? "border-emerald-500/40 text-emerald-300 bg-emerald-500/10" : "border-amber-500/40 text-amber-300 bg-amber-500/10"}`}><span className="w-2 h-2 rounded-full bg-current"/>{online ? "ONLINE" : "SIN CONEXIÓN"}</div>
+          <div className="mb-3"><VisitCounter {...visits}/></div>
           <p className="text-sm text-purple-400/60 mb-6">{loadingMessage}</p>
           <div className="w-full h-1.5 bg-white/5 rounded-full overflow-hidden">
             <div
@@ -511,7 +515,7 @@ function App() {
       </div>
 
       <div className="relative z-10 max-w-6xl mx-auto">
-        <StationHeader online={online} />
+        <StationHeader online={online} visits={visits} />
 
         <div className="px-4 md:px-8 pb-8">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

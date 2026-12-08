@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { handleVisits,counterScope } from '../functions/api/visits.js';
+const source=readFileSync(new URL('../infrastructure/visit-counter-worker.js',import.meta.url),'utf8').replace("import { DurableObject } from 'cloudflare:workers';",'').replace('export class','class').replace(/export default[\s\S]*$/,'');
+const Counter=new Function('DurableObject',source+'\nreturn RadioVisitCounter;')(class {constructor(ctx){this.ctx=ctx;}});
+function persistentStorage(db){
+  const sql={exec(q,...params){const statement=db.prepare(q);const rows=/^SELECT\b|\bRETURNING\b/i.test(q)?statement.all(...params):(statement.run(...params),[]);return {one:()=>{assert.equal(rows.length,1);return rows[0]},toArray:()=>rows};}};
+  return {storage:{sql,transactionSync(fn){db.exec('BEGIN');try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}},blockConcurrencyWhile(fn){void fn();}};
+}
+const db=new DatabaseSync(':memory:');
+const ctx=persistentStorage(db);
+let c=new Counter(ctx,{});
+const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
+assert.equal(c.getTotal(),0);assert.deepEqual(c.recordVisit(a),{total:1,counted:true});assert.deepEqual(c.recordVisit(a),{total:1,counted:false});
+assert.deepEqual(c.recordVisit(b),{total:2,counted:true});
+c=new Counter(ctx,{});assert.equal(c.getTotal(),2,'persistent through instance restart');assert.throws(()=>c.recordVisit('bad'));
+db.exec('UPDATE visits SET created_at=0; UPDATE counter SET cleanup=0;');
+assert.deepEqual(c.recordVisit('33333333-3333-4333-8333-333333333333'),{total:3,counted:true});
+assert.equal(db.prepare('SELECT count(*) AS n FROM visits').get().n,1);
+console.log('PASS: SQLite persistent atomic tally, idempotency, token expiration and no reset of accumulated total.');
+const objects=new Map();
+const env={RADIO_VISITS:{getByName(key){if(!objects.has(key))objects.set(key,new Counter(persistentStorage(new DatabaseSync(':memory:')),{}));return objects.get(key);}}};
+const pub='https://radio-hombre-de-las-nubes-v2.pages.dev/api/visits',preview='https://preview.radio-hombre-de-las-nubes-v2.pages.dev/api/visits';
+const post=(url,token,origin=new URL(url).origin)=>handleVisits(new Request(url,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token})}),env);
+assert.equal(counterScope(pub),'public');assert.equal(counterScope(preview),'preview');
+assert.equal((await post(pub,a,'https://evil.invalid')).status,403);
+assert.equal((await post(pub,'bad')).status,400);
+assert.equal((await handleVisits(new Request(pub,{method:'DELETE'}),env)).status,405);
+assert.equal((await handleVisits(new Request(pub),{})).status,503);
+const initial=await handleVisits(new Request(pub),env);assert.equal(initial.headers.get('Cache-Control'),'no-store');assert.equal((await initial.json()).total,0);
+const first=await (await post(preview,a)).json();assert.deepEqual(first,{total:1,counted:true});assert.deepEqual(await (await post(preview,a)).json(),{total:1,counted:false});
+assert.equal((await (await handleVisits(new Request(pub),env)).json()).total,0,'preview does not touch public counter');
+const results=await Promise.all([post(pub,a),post(pub,b),post(pub,a)]);assert.equal(results.filter(x=>x.ok).length,3);assert.equal((await (await handleVisits(new Request(pub),env)).json()).total,2);
+console.log('PASS: preview isolation, same-origin validation, read-only GET, retry deduplication, two concurrent distinct visits.');
