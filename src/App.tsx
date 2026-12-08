@@ -30,6 +30,7 @@ import { AD_INTERVAL_SECONDS, AD_SPOT_DURATION_MS, AD_SPOT_WATCHDOG_MS, nextAdMa
 import { useRadioStore } from './store/useRadioStore';
 import { logSystem, logTrack, logTTS, logError, logQueue } from './lib/logger';
 import { saveCatalog, loadCatalog, saveRadioState, loadRadioState } from './lib/persistence';
+import Fonoteca from './components/Fonoteca';
 import StationHeader from './components/StationHeader';
 import NowPlaying from './components/NowPlaying';
 import RadioPlayer from './components/RadioPlayer';
@@ -581,6 +582,7 @@ function App() {
 
               {/* Programación */}
               <ScheduleDisplay />
+              <Fonoteca tracks={catalog} />
             </div>
 
             {/* Columna derecha */}
