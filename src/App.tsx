@@ -367,6 +367,26 @@ function App() {
     }, STREAM_TIMEOUT_MS);
   }, [handleAdvance]);
 
+  // Monitor buffering interruptions after playback has already started.
+  const bufferingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearBufferingTimer = () => {
+    if (bufferingTimerRef.current !== null) clearTimeout(bufferingTimerRef.current);
+    bufferingTimerRef.current = null;
+  };
+  const monitorBuffering = () => {
+    const audio = audioRef.current;
+    if (!audio || audio.paused || audio.ended || audio.seeking || bufferingTimerRef.current !== null) return;
+    const source = audio.src;
+    const position = audio.currentTime;
+    bufferingTimerRef.current = setTimeout(() => {
+      bufferingTimerRef.current = null;
+      if (audio.src !== source || audio.paused || audio.ended || audio.seeking || audio.currentTime > position + 0.25) return;
+      logError('Interrupción persistente del stream: recuperación automática');
+      useRadioStore.getState().incrementErrorCount();
+      void handleAdvance();
+    }, 8000);
+  };
+
   // Cancelar timeout cuando empieza a sonar
   useEffect(() => {
     if (isPlaying && audioRef.current && audioRef.current.readyState >= 2) {
@@ -422,6 +442,7 @@ function App() {
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
       if (adTimerRef.current) clearTimeout(adTimerRef.current);
       if (adWatchdogRef.current) clearTimeout(adWatchdogRef.current);
+      clearBufferingTimer();
       adActiveRef.current = false;
       stopSpeaking();
       stopTTS(); // Detener TTS de anuncios
@@ -495,13 +516,18 @@ function App() {
             nextAdAtRef.current = nextAdMark(audio.currentTime);
           }
         }}
-        onEnded={() => handleAdvance()}
+        onWaiting={monitorBuffering}
+        onStalled={monitorBuffering}
+        onPause={clearBufferingTimer}
+        onEnded={() => { clearBufferingTimer(); void handleAdvance(); }}
         onError={(e) => {
+          clearBufferingTimer();
           logError('Error de audio', { error: e });
           useRadioStore.getState().incrementErrorCount();
           setTimeout(() => handleAdvance(), 1000);
         }}
         onPlaying={() => {
+          clearBufferingTimer();
           // Cancelar timeout cuando empieza a sonar
           if (timeoutRef.current) {
             clearTimeout(timeoutRef.current);
