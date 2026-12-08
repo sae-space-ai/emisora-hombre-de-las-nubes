@@ -336,6 +336,7 @@ function App() {
       const latest = useRadioStore.getState();
       latest.setIsPlayingAd(false);
       latest.setCurrentAd(null);
+      nextAdAtRef.current = audio.currentTime + AD_INTERVAL_SECONDS;
       audio.volume = latest.isMuted ? 0 : latest.volume;
       logSystem('Cuña terminada: volumen musical restaurado sin interrupción');
     };
