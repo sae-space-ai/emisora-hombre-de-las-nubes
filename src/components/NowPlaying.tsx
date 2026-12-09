@@ -4,6 +4,7 @@
  */
 
 import { AudiusTrack, getTrackArtwork, formatDuration, classifyTrack, CATEGORY_LABELS, CATEGORY_BADGE } from '../lib/audius';
+import { poeticCredit } from '../lib/poeticCredits';
 import { useRadioStore } from '../store/useRadioStore';
 
 interface NowPlayingProps {
@@ -70,6 +71,7 @@ export default function NowPlaying({ track }: NowPlayingProps) {
           <p className="text-xs md:text-sm text-purple-300/70 truncate mt-0.5">
             Prof. Manuel Gago Fernández
           </p>
+          {poeticCredit(track.id) && <p className="text-xs text-amber-200 mt-1">{poeticCredit(track.id)}</p>}
           <div className="flex items-center gap-2 mt-1.5 flex-wrap">
             <span className={`px-2 py-0.5 rounded-full text-[10px] border ${CATEGORY_BADGE[category]}`}>
               {CATEGORY_LABELS[category]}

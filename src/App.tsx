@@ -29,6 +29,7 @@ import {
   getBlockChangeMessage,
   ScheduleBlock,
 } from './lib/scheduler';
+import { poeticCredit } from './lib/poeticCredits';
 import { initTTS, speak, speakStationID, stopSpeaking, isTTSAvailable } from './lib/tts';
 import { initTTSSystem, unlockTTS, speakAd, speakBulletin, stopTTS, isTTSReady, type BulletinProgress } from './lib/ttsService';
 import { adScheduler } from './lib/adScheduler';
@@ -104,6 +105,7 @@ function App() {
   const [newsOnAir,setNewsOnAir]=useState(false);
   const [newsProgress,setNewsProgress]=useState<BulletinProgress|null>(null);
   const ttsEnabledRef = useRef(ttsEnabled);
+  const poetryAnnouncedRef = useRef(false);
   const catalogRef = useRef<AudiusTrack[]>([]);
   const albumsRef = useRef<Album[]>([]);
   const nextAdAtRef = useRef(AD_INTERVAL_SECONDS);
@@ -266,6 +268,24 @@ function App() {
       startNews(); return;
     }
     if (NEWS_INTERVAL_MS - Date.now()%NEWS_INTERVAL_MS <= AD_SPOT_WATCHDOG_MS + 5000) return;
+    const credit = state.currentTrack && poeticCredit(state.currentTrack.id);
+    if (credit && !poetryAnnouncedRef.current && ttsEnabledRef.current && !state.isMuted && !audio.paused && !audio.seeking && audio.readyState >= 2 && !adActiveRef.current && !newsActiveRef.current && audio.currentTime >= 1) {
+      poetryAnnouncedRef.current = true;
+      const generation = ++adGenerationRef.current;
+      adActiveRef.current = true;
+      const finish = () => {
+        if (adGenerationRef.current !== generation || !adActiveRef.current) return;
+        adActiveRef.current = false; duckActiveRef.current = false; adStopRef.current = null;
+        if (adWatchdogRef.current) clearTimeout(adWatchdogRef.current);
+        adWatchdogRef.current = null; updateMusicVolume();
+      };
+      adStopRef.current = () => { finish(); stopTTS(); };
+      adWatchdogRef.current = setTimeout(() => { finish(); stopTTS(); }, 12000);
+      speakAd(credit, finish, finish, {volume: state.volume, onStart: () => {
+        if (adActiveRef.current && adGenerationRef.current === generation) { duckActiveRef.current = true; updateMusicVolume(); }
+      }});
+      return;
+    }
     if (!audio || !state.currentTrack || audio.seeking || audio.readyState < 2 ||
         !isAdDue(audio.currentTime, nextAdAtRef.current, !audio.paused, adActiveRef.current || newsActiveRef.current, state.adsEnabled && !state.isMuted)) return;
 
@@ -397,6 +417,7 @@ function App() {
       onTrack: track => {
         audioRef.current = engine.audio;
         nextAdAtRef.current = AD_INTERVAL_SECONDS;
+        poetryAnnouncedRef.current = false;
         const state = useRadioStore.getState();
         const item = state.queue[state.currentIndex];
         if (item?.type === 'track' && item.track.id === track.id) state.setCurrentTrack(item.track);
