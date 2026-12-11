@@ -75,7 +75,10 @@ export default function RadioPlayer({ audioRef, onStartStation, onAdvance, onPla
             <div className="flex-1">
               <p className="text-xs uppercase tracking-wider font-bold opacity-90">MENCIÓN LOCAL · NO PATROCINADA</p>
               <p className="text-sm font-semibold">{currentAd.name}</p>
-              <p className="text-xs opacity-80">{currentAd.address}</p>
+              <p className="text-xs opacity-90">{currentAd.address}</p>
+              <p className="text-[11px] opacity-80">{currentAd.locationStatus==='direccion_documentada'?'Dirección publicada · revisada 11/12/2026':currentAd.locationStatus==='calle_documentada'?'Calle localizada · número por confirmar':'Ubicación exacta pendiente de contraste'}</p>
+              {currentAd.locationStatus && currentAd.locationStatus!=='revision_pendiente' && <a className="inline-block text-xs underline mt-1 mr-3" href={'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(currentAd.name+' '+currentAd.address)} target="_blank" rel="noopener noreferrer">Cómo llegar</a>}
+              {currentAd.locationSource && <a className="inline-block text-xs underline mt-1" href={currentAd.locationSource} target="_blank" rel="noopener noreferrer">Fuente de ubicación</a>}
             </div>
           </div>
         </div>

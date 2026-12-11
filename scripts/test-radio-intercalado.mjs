@@ -62,3 +62,13 @@ assert.ok(!appSource.includes('await unlockTTS()'), 'No bloquear inicio por TTS'
 assert.ok(appSource.includes('minimumReached && voiceFinished'), 'Esperar mínimo y final de voz');
 assert.ok(appSource.includes('AD_SPOT_WATCHDOG_MS'), 'Fail-safe de síntesis');
 console.log('PASS: música 10 s + cuña >= 15 s sin recortes + '+advertisers.length+' anunciantes + rotación');
+const statuses=new Set(['direccion_documentada','calle_documentada','revision_pendiente']);
+assert.ok(advertisers.every(a=>statuses.has(a.locationStatus)&&a.locationCheckedAt==='2026-12-11'&&a.locationEvidence));
+for(const a of advertisers) {
+  if(a.locationStatus==='revision_pendiente'){assert.equal(a.address,'Utrera, Sevilla');continue;}
+  assert.notEqual(a.address,'Utrera, Sevilla');
+  assert.match(a.adScript,/Utrera/i);
+  const street=a.address.split(',')[0].replace('A-362','A trescientos sesenta y dos').replace('Juan XXIII','Juan veintitrés').replace('Pío XII','Pío doce');
+  assert.ok(a.adScript.toLowerCase().includes(street.toLowerCase()),a.name+' · dirección incluida en la locución');
+}
+console.log('PASS: dirección locutada y estado documental de todas las reseñas; sin números inventados');

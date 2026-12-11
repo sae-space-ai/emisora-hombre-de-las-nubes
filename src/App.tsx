@@ -38,6 +38,7 @@ import { useRadioStore } from './store/useRadioStore';
 import { logSystem, logTrack, logTTS, logError, logQueue } from './lib/logger';
 import { saveCatalog, loadCatalog, saveRadioState, loadRadioState } from './lib/persistence';
 import Fonoteca from './components/Fonoteca';
+import LocalAdvertisers from './components/LocalAdvertisers';
 import {useVisitCounter} from './lib/useVisitCounter';
 import VisitCounter from './components/VisitCounter';
 import StationHeader from './components/StationHeader';
@@ -578,6 +579,7 @@ function App() {
               </div>
 
               {/* Programación */}
+              <LocalAdvertisers />
               <ScheduleDisplay />
               <Fonoteca tracks={catalog} />
               <section className="bg-white/[0.03] rounded-2xl border border-white/10 p-5 space-y-3" aria-label="Informativo local">

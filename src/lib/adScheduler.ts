@@ -36,6 +36,10 @@ export interface Advertiser {
   sponsored?: boolean;
   slogan?: string; // Propuesta creativa original, no eslogan oficial de la empresa
   sourceUrl?: string;
+  locationStatus?: 'direccion_documentada' | 'calle_documentada' | 'revision_pendiente';
+  locationCheckedAt?: string;
+  locationSource?: string;
+  locationEvidence?: string;
 }
 
 class AdScheduler {
@@ -56,7 +60,7 @@ class AdScheduler {
    * Carga los anunciantes desde el JSON
    */
   private loadAdvertisers(): void {
-    this.advertisers = advertisersData.filter(ad => ad.enabled);
+    this.advertisers = (advertisersData as Advertiser[]).filter(ad => ad.enabled);
     console.log(`[AdScheduler] ${this.advertisers.length} anunciantes cargados`);
   }
 
