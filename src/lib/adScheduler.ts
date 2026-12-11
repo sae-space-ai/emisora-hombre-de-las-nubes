@@ -155,6 +155,11 @@ class AdScheduler {
     return this.advertisers;
   }
 
+  /** Catálogo documental completo, incluidas las reseñas pausadas. */
+  getCatalog(): Advertiser[] {
+    return advertisersData as Advertiser[];
+  }
+
   /**
    * Obtiene estadísticas
    */
