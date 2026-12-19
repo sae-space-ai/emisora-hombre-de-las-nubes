@@ -7,6 +7,7 @@ import { useEffect } from 'react';
 import { useRadioStore } from '../store/useRadioStore';
 import { logSystem, logError } from '../lib/logger';
 import Visualizer from './Visualizer';
+import { businessLocation } from '../lib/businessLocation';
 
 interface RadioPlayerProps {
   audioRef: React.RefObject<HTMLAudioElement>;
@@ -65,7 +66,7 @@ export default function RadioPlayer({ audioRef, onStartStation, onAdvance, onPla
 
       {/* Banner de publicidad */}
       {isPlayingAd && currentAd && (
-        <div className="bg-red-600 text-white p-3 rounded-lg animate-pulse shadow-lg">
+        <div className="bg-red-600 text-white p-3 rounded-lg shadow-lg">
           <div className="flex items-center gap-3">
             <div className="flex-shrink-0 w-10 h-10 rounded-full bg-white/20 flex items-center justify-center">
               <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
@@ -77,8 +78,13 @@ export default function RadioPlayer({ audioRef, onStartStation, onAdvance, onPla
               <p className="text-sm font-semibold">{currentAd.name}</p>
               <p className="text-xs opacity-90">{currentAd.address}</p>
               <p className="text-[11px] opacity-80">{currentAd.locationStatus==='direccion_documentada'?'Dirección publicada · revisada 11/12/2026':currentAd.locationStatus==='calle_documentada'?'Calle localizada · número por confirmar':'Ubicación exacta pendiente de contraste'}</p>
-              {currentAd.locationStatus && currentAd.locationStatus!=='revision_pendiente' && <a className="inline-block text-xs underline mt-1 mr-3" href={'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(currentAd.name+' '+currentAd.address)} target="_blank" rel="noopener noreferrer">Cómo llegar</a>}
-              {currentAd.locationSource && <a className="inline-block text-xs underline mt-1" href={currentAd.locationSource} target="_blank" rel="noopener noreferrer">Fuente de ubicación</a>}
+              <div className="flex flex-wrap items-center gap-2 mt-2">
+                <a className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-2 text-xs font-bold text-red-800 hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white" href={businessLocation(currentAd).href} target="_blank" rel="noopener noreferrer">
+                  <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+                  {businessLocation(currentAd).label}
+                </a>
+                {currentAd.locationSource && <a className="inline-block text-xs underline" href={currentAd.locationSource} target="_blank" rel="noopener noreferrer">Fuente de ubicación</a>}
+              </div>
             </div>
           </div>
         </div>

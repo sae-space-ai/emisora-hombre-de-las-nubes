@@ -122,3 +122,26 @@ assert.equal(new Set(Array.from({length:115},()=>offline.getNextAd().id)).size,1
 assert.match(appSource,/adScheduler.recordAdStarted\(advertiser\)/);
 assert.match(appSource,/lastMusicPositionRef.current = audio.currentTime/);
 console.log('PASS: 115 cuñas por vuelta, recargas, diversidad sectorial, prioridad de las diez nuevas, horario Madrid y almacenamiento bloqueado');
+
+// Every commercial card has a map link with territorial context and honest precision.
+const { businessLocation } = runTs(read('src/lib/businessLocation.ts'));
+for (const ad of catalog) {
+  const loc = businessLocation(ad);
+  const url = new URL(loc.href);
+  assert.equal(url.origin, 'https://www.google.com');
+  assert.equal(url.pathname, '/maps/search/');
+  assert.equal(url.searchParams.get('api'), '1');
+  const q = url.searchParams.get('query');
+  assert.ok(q.includes(ad.name) && q.includes('Utrera, Sevilla, España'), ad.name);
+  if (ad.locationStatus === 'direccion_documentada') {
+    assert.ok(q.includes(ad.address) && loc.documented);
+  } else {
+    assert.ok(!loc.documented && loc.label.startsWith('Buscar'));
+  }
+}
+for (const file of ['src/components/RadioPlayer.tsx','src/components/LocalAdvertisers.tsx']) {
+  const src = read(file);
+  assert.match(src, /href=\{businessLocation\(/);
+  assert.match(src, /target="_blank" rel="noopener noreferrer"/);
+}
+console.log('PASS: 118 enlaces de mapa, precisión documental y apertura en nueva pestaña');

@@ -1,5 +1,6 @@
 import {useState} from 'react';
 import {adScheduler} from '../lib/adScheduler';
+import {businessLocation} from '../lib/businessLocation';
 const fold=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 export default function LocalAdvertisers(){
   const [query,setQuery]=useState('');
@@ -23,7 +24,7 @@ export default function LocalAdvertisers(){
         <p className="text-[11px] text-white/50">{a.locationStatus==='direccion_documentada'?'Dirección publicada':a.locationStatus==='calle_documentada'?'Calle localizada · número por confirmar':'Ubicación exacta pendiente'}</p>
         {a.locationEvidence&&<p className="text-[11px] text-white/60 mt-1">{a.locationEvidence}</p>}
         <div className="flex flex-wrap gap-3 mt-2 text-xs">
-          {a.locationStatus!=='revision_pendiente'&&<a href={'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(a.name+' '+a.address)} target="_blank" rel="noopener noreferrer" className="text-indigo-200 underline">Cómo llegar</a>}
+          <a href={businessLocation(a).href} target="_blank" rel="noopener noreferrer" className="text-indigo-200 underline">{businessLocation(a).label}</a>
           {a.locationSource&&<a href={a.locationSource} target="_blank" rel="noopener noreferrer" className="text-indigo-200 underline">{a.locationStatus==='revision_pendiente'?'Fuente de revisión':'Fuente de ubicación'}</a>}
           {a.enabled&&a.sourceUrl&&<a href={a.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-white/60 underline">Referencia comercial</a>}
         </div>
