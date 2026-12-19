@@ -33,7 +33,7 @@ import { poeticCredit } from './lib/poeticCredits';
 import { initTTS, speak, speakStationID, stopSpeaking, isTTSAvailable } from './lib/tts';
 import { initTTSSystem, unlockTTS, speakAd, speakBulletin, stopTTS, isTTSReady, type BulletinProgress } from './lib/ttsService';
 import { adScheduler } from './lib/adScheduler';
-import { AD_INTERVAL_SECONDS, AD_SPOT_DURATION_MS, AD_SPOT_WATCHDOG_MS, nextAdMark, isAdDue } from './lib/adTiming';
+import { AD_INTERVAL_SECONDS, AD_SPOT_DURATION_MS, AD_SPOT_WATCHDOG_MS, isCommercialHours, isAdDue } from './lib/adTiming';
 import { useRadioStore } from './store/useRadioStore';
 import { logSystem, logTrack, logTTS, logError, logQueue } from './lib/logger';
 import { saveCatalog, loadCatalog, saveRadioState, loadRadioState } from './lib/persistence';
@@ -109,7 +109,8 @@ function App() {
   const poetryAnnouncedRef = useRef(false);
   const catalogRef = useRef<AudiusTrack[]>([]);
   const albumsRef = useRef<Album[]>([]);
-  const nextAdAtRef = useRef(AD_INTERVAL_SECONDS);
+  const adMusicSecondsRef = useRef(0);
+  const lastMusicPositionRef = useRef(0);
   const startedRef = useRef(false);
   const adActiveRef = useRef(false);
   const adTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -253,7 +254,7 @@ function App() {
     engineRef.current?.setVolume(state.isMuted ? 0 : state.volume, duckActiveRef.current);
   };
   // ========================================================================
-  // UNA CUÑA DE AL MENOS 15 SEGUNDOS CADA 10 SEGUNDOS DE MÚSICA REAL
+  // UNA CUÑA DE AL MENOS 15 SEGUNDOS CADA 3 MINUTOS DE MÚSICA REAL
   // ========================================================================
   const syncMusicClock = (audio: HTMLAudioElement) => {
     const state=useRadioStore.getState();
@@ -264,6 +265,13 @@ function App() {
   const handleMusicTimeUpdate = (audio: HTMLAudioElement) => {
     syncMusicClock(audio);
     const state = useRadioStore.getState();
+    const delta = audio.currentTime - lastMusicPositionRef.current;
+    lastMusicPositionRef.current = audio.currentTime;
+    if (!isCommercialHours()) adMusicSecondsRef.current = 0;
+    else if (!adActiveRef.current && !newsActiveRef.current && !audio.paused && !audio.seeking &&
+        state.adsEnabled && !state.isMuted && Number.isFinite(delta) && delta > 0 && delta <= 8) {
+      adMusicSecondsRef.current = Math.min(AD_INTERVAL_SECONDS, adMusicSecondsRef.current + delta);
+    }
     if (!isTTSReady()) return;
     if (newsPendingRef.current && newsSlotRef.current === Math.floor(Date.now()/NEWS_INTERVAL_MS) && Date.now()%NEWS_INTERVAL_MS < 5000 && emittedSlotRef.current !== newsSlotRef.current && !adActiveRef.current && !newsActiveRef.current && ttsEnabledRef.current && !state.isMuted) {
       startNews(); return;
@@ -288,12 +296,12 @@ function App() {
       return;
     }
     if (!audio || !state.currentTrack || audio.seeking || audio.readyState < 2 ||
-        !isAdDue(audio.currentTime, nextAdAtRef.current, !audio.paused, adActiveRef.current || newsActiveRef.current, state.adsEnabled && !state.isMuted)) return;
+        !isAdDue(adMusicSecondsRef.current, AD_INTERVAL_SECONDS, !audio.paused, adActiveRef.current || newsActiveRef.current, state.adsEnabled && !state.isMuted && isCommercialHours())) return;
 
-    // El siguiente disparo se programa después de otros diez segundos de canción.
+    // El siguiente disparo requiere otros tres minutos de música real, incluso entre pistas.
     // Nunca se insertan varias cuñas simultáneas ni anuncios de cola.
-    nextAdAtRef.current = nextAdMark(audio.currentTime);
-    const advertiser = adScheduler.getNextAd();
+    adMusicSecondsRef.current = 0;
+    const advertiser = adScheduler.selectNextAd();
     if (!advertiser) return;
 
     const generation = ++adGenerationRef.current;
@@ -314,7 +322,7 @@ function App() {
       const latest = useRadioStore.getState();
       latest.setIsPlayingAd(false);
       latest.setCurrentAd(null);
-      nextAdAtRef.current = (audioRef.current?.currentTime ?? 0) + AD_INTERVAL_SECONDS;
+      adMusicSecondsRef.current = 0;
       updateMusicVolume();
       logSystem('Cuña terminada: volumen musical restaurado sin interrupción');
     };
@@ -354,7 +362,7 @@ function App() {
         voiceFinished = true;
         finish(); // Si la voz falla, no dejar la música atenuada.
       },
-      {volume: state.volume, onStart: () => { if(adActiveRef.current && adGenerationRef.current === generation) { duckActiveRef.current = true; useRadioStore.getState().incrementAdPlayCount(); logSystem('Cuña audible iniciada: '+advertiser.name); updateMusicVolume(); } }}
+      {volume: state.volume, onStart: () => { if(adActiveRef.current && adGenerationRef.current === generation) { duckActiveRef.current = true; adScheduler.recordAdStarted(advertiser); useRadioStore.getState().incrementAdPlayCount(); logSystem('Cuña audible iniciada: '+advertiser.name); updateMusicVolume(); } }}
     );
   };
 
@@ -374,7 +382,7 @@ function App() {
       if (!newsActiveRef.current) return;
       newsActiveRef.current = false; duckActiveRef.current = false; newsStopRef.current = null;
       setNewsPlaying(false);setNewsOnAir(false); updateMusicVolume();
-      nextAdAtRef.current = (audioRef.current?.currentTime ?? 0) + AD_INTERVAL_SECONDS;
+      adMusicSecondsRef.current = 0;
       setNewsStatus(!ok ? 'Locución interrumpida; música restaurada' : seconds >= NEWS_MIN_SECONDS ? 'Emitido · '+Math.floor(seconds/60)+' min '+seconds%60+' s' : 'Edición breve · '+Math.floor(seconds/60)+' min '+seconds%60+' s; no se añade relleno');
     };
     const stop = speakBulletin(script, () => { if(newsActiveRef.current){duckActiveRef.current=true;setNewsOnAir(true);setNewsStatus('Informativo en antena');updateMusicVolume();} }, finish, state.volume, () => { if(newsActiveRef.current){duckActiveRef.current=false;setNewsOnAir(false);setNewsStatus('Preparando el siguiente bloque de voz · la música continúa');updateMusicVolume();} }, progress => {if(newsActiveRef.current)setNewsProgress(progress);});
@@ -417,7 +425,7 @@ function App() {
       peek: peekTrack, take: takeTrack,
       onTrack: track => {
         audioRef.current = engine.audio;
-        nextAdAtRef.current = AD_INTERVAL_SECONDS;
+        lastMusicPositionRef.current = engine.audio?.currentTime ?? 0;
         poetryAnnouncedRef.current = false;
         const state = useRadioStore.getState();
         const item = state.queue[state.currentIndex];
@@ -429,7 +437,7 @@ function App() {
       onAutoplayBlocked: () => logSystem('Reproducción automática limitada por el navegador; emisora disponible ONLINE'),
       onError: message => { const state = useRadioStore.getState(); state.incrementErrorCount(); state.setError(message); },
       onTime: handleMusicTimeUpdate,
-      onSeek: audio => { syncMusicClock(audio); if (!adActiveRef.current) nextAdAtRef.current = nextAdMark(audio.currentTime); },
+      onSeek: audio => { syncMusicClock(audio); lastMusicPositionRef.current = audio.currentTime; },
     });
     engineRef.current = engine;
     updateMusicVolume();
@@ -678,7 +686,7 @@ function App() {
                   </div>
                   <div className="flex justify-between text-[10px]">
                     <span className="text-white/30">Intervalo</span>
-                    <span className="text-white/50 font-mono">cada 10 s de canción · cuña superpuesta ≥15 s</span>
+                    <span className="text-white/50 font-mono">cada 3 min de música · 08–20 h · cuña ≥15 s</span>
                   </div>
                 </div>
               </div>

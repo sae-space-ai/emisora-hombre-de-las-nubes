@@ -2,7 +2,7 @@
  * Reglas puras del intercalado. Medimos solo segundos REALES de canción,
  * nunca tiempo de pared o segundos transcurridos durante la cuña.
  */
-export const AD_INTERVAL_SECONDS = 10;
+export const AD_INTERVAL_SECONDS = 180;
 export const AD_SPOT_DURATION_MS = 15_000; // Mínimo garantizado del bloque publicitario
 export const AD_SPOT_WATCHDOG_MS = 60_000; // Solo para fallos del sintetizador
 
@@ -27,4 +27,11 @@ export function isAdDue(
     mediaSeconds >= targetSeconds &&
     targetSeconds > 0
   );
+}
+
+// Horario comercial de Utrera, independiente de la zona horaria del oyente.
+const commercialClock = new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', hourCycle: 'h23' });
+export function isCommercialHours(now = new Date()): boolean {
+  const hour = Number(commercialClock.format(now));
+  return hour >= 8 && hour < 20;
 }

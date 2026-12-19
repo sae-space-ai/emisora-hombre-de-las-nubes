@@ -7,7 +7,7 @@ import advertisersData from '../data/advertisers.json';
 
 // Configuración hardcoded (antes venía de adConfig.json)
 const AD_CONFIG = {
-  adIntervalSeconds: 10,
+  adIntervalSeconds: 180,
   adMinDurationSeconds: 15,
   adMaxDurationSeconds: 60,
   enableDucking: true,
@@ -42,11 +42,32 @@ export interface Advertiser {
   locationEvidence?: string;
 }
 
-class AdScheduler {
+// ORVÉLIDA SMART ROTATION 2.0: estado local, sin identificadores personales.
+const ROTATION_KEY = 'orvelida.utrera.rotation.v2';
+const NEW_SPOTS = new Set([
+  'hermanos_ayala_sousa', 'caja_rural_de_utrera', 'manzanilla_olive',
+  'cafes_mocaibo', 'olivareros_de_utrera', 'el_canton_cervecero_andaluz',
+  'cervezas_vandalia', 'la_flor_de_utrera', 'ifemetal', 'rucapri'
+]);
+type RotationState = { seen: string[]; lastId: string | null; lastSector: string | null; completedFirstCycle: boolean };
+const emptyRotation = (): RotationState => ({ seen: [], lastId: null, lastSector: null, completedFirstCycle: false });
+export function sectorOf(category: string): string {
+  const c = category.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (/restauracion|hosteleria|cafeteria|gastronomia|alojamiento/.test(c)) return 'hosteleria';
+  if (/alimentacion|panaderia|confiteria|pasteleria|carniceria|supermercado|reposteria|dulces/.test(c)) return 'alimentacion';
+  if (/estetica|peluqueria|belleza/.test(c)) return 'belleza';
+  if (/moda|merceria|joyeria/.test(c)) return 'moda';
+  if (/papeleria|libreria|copisteria|imprenta/.test(c)) return 'papeleria';
+  if (/automocion|autoescuela|bicicletas/.test(c)) return 'movilidad';
+  if (/pinturas|carpinteria|ferreteria|ceramica|electrodomesticos|textil para el hogar/.test(c)) return 'hogar';
+  if (/fotografia|audiovisual/.test(c)) return 'audiovisual';
+  if (/floristeria|vivero/.test(c)) return 'jardineria';
+  return c;
+}
+export class AdScheduler {
   private advertisers: Advertiser[] = [];
   private history: string[] = []; // Historial de IDs reproducidos
-  private rotation: Advertiser[] = [];
-  private lastAdId: string | null = null;
+  private rotationState: RotationState = emptyRotation();
   private currentPlayTime = 0; // Tiempo de reproducción musical acumulado
   private nextAdTime = 0; // Tiempo en el que se debe reproducir el siguiente anuncio
   private adPlayCount = 0; // Contador de anuncios reproducidos en la pista actual
@@ -68,25 +89,82 @@ class AdScheduler {
    * Obtiene el siguiente anuncio usando rotación inteligente
    * Evita repetir el mismo anuncio dos veces seguidas
    */
-  getNextAd(): Advertiser | null {
-    const enabled = this.advertisers.filter(ad => ad.enabled);
-    if (enabled.length === 0) return null;
+  private loadRotation(): RotationState {
+    try {
+      if (typeof localStorage === 'undefined') return this.rotationState;
+      const raw = localStorage.getItem(ROTATION_KEY);
+      if (!raw) return this.rotationState;
+      const data = JSON.parse(raw);
+      if (Array.isArray(data.seen) && data.seen.every((id: unknown) => typeof id === 'string') &&
+          typeof data.completedFirstCycle === 'boolean' &&
+          (data.lastId === null || typeof data.lastId === 'string') &&
+          (data.lastSector === null || typeof data.lastSector === 'string')) {
+        return { seen: [...new Set<string>(data.seen)], lastId: data.lastId,
+          lastSector: data.lastSector, completedFirstCycle: data.completedFirstCycle };
+      }
+    } catch { /* Modo privado, almacenamiento no disponible o corrupto. */ }
+    return this.rotationState;
+  }
 
-    // Baraja sin reposición: todos los negocios aparecen una vez antes de repetir.
-    if (this.rotation.length === 0) {
-      this.rotation = [...enabled];
-      for (let i = this.rotation.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [this.rotation[i], this.rotation[j]] = [this.rotation[j], this.rotation[i]];
-      }
-      if (this.rotation.length > 1 && this.rotation[0].id === this.lastAdId) {
-        [this.rotation[0], this.rotation[1]] = [this.rotation[1], this.rotation[0]];
-      }
+  private persistRotation(state: RotationState): void {
+    this.rotationState = state;
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(ROTATION_KEY, JSON.stringify(state));
+    } catch { /* La sesión mantiene su rotación en memoria. */ }
+  }
+
+  private currentCycle(enabled: Advertiser[]): RotationState {
+    const state = this.loadRotation();
+    const ids = new Set(enabled.map(ad => ad.id));
+    state.seen = state.seen.filter(id => ids.has(id));
+    if (enabled.length && enabled.every(ad => state.seen.includes(ad.id))) {
+      state.seen = [];
+      state.completedFirstCycle = true;
     }
-    const selected = this.rotation.shift()!;
-    this.lastAdId = selected.id;
-    this.history.push(selected.id);
+    return state;
+  }
+
+  // La prioridad de las diez incorporaciones termina al cerrar la primera vuelta.
+  // Diversidad sectorial antes que prioridad: nunca se repite sector si hay alternativa.
+  selectNextAd(): Advertiser | null {
+    const enabled = this.advertisers.filter(ad => ad.enabled);
+    if (!enabled.length) return null;
+    const state = this.currentCycle(enabled);
+    let pool = enabled.filter(ad => !state.seen.includes(ad.id));
+    if (pool.some(ad => ad.id !== state.lastId)) pool = pool.filter(ad => ad.id !== state.lastId);
+    if (pool.some(ad => sectorOf(ad.category) !== state.lastSector)) {
+      pool = pool.filter(ad => sectorOf(ad.category) !== state.lastSector);
+    }
+    if (!state.completedFirstCycle && pool.some(ad => NEW_SPOTS.has(ad.id))) {
+      pool = pool.filter(ad => NEW_SPOTS.has(ad.id));
+    }
+    // Elegir el sector con más cuñas pendientes evita acumular sectores grandes al final.
+    const counts = new Map<string, number>();
+    for (const ad of enabled.filter(ad => !state.seen.includes(ad.id))) {
+      const sector = sectorOf(ad.category);
+      counts.set(sector, (counts.get(sector) ?? 0) + 1);
+    }
+    const max = Math.max(...pool.map(ad => counts.get(sectorOf(ad.category)) ?? 0));
+    pool = pool.filter(ad => counts.get(sectorOf(ad.category)) === max);
+    return pool[Math.floor(Math.random() * pool.length)] ?? null;
+  }
+
+  // Solo contabilizamos la cuña cuando comienza realmente su locución.
+  recordAdStarted(ad: Advertiser): void {
+    const enabled = this.advertisers.filter(item => item.enabled);
+    if (!enabled.some(item => item.id === ad.id)) return;
+    const state = this.currentCycle(enabled);
+    if (!state.seen.includes(ad.id)) state.seen.push(ad.id);
+    state.lastId = ad.id;
+    state.lastSector = sectorOf(ad.category);
+    this.persistRotation(state);
+    this.history.push(ad.id);
     if (this.history.length > 5) this.history.shift();
+  }
+
+  getNextAd(): Advertiser | null {
+    const selected = this.selectNextAd();
+    if (selected) this.recordAdStarted(selected);
     return selected;
   }
 
@@ -190,7 +268,7 @@ class AdScheduler {
     const advertiser = this.advertisers.find(ad => ad.id === id);
     if (advertiser) {
       advertiser.enabled = enabled;
-      this.rotation = [];
+      // Mantener el progreso de la vuelta al cambiar el catálogo.
       console.log(`[AdScheduler] Anunciante ${id} ${enabled ? 'habilitado' : 'deshabilitado'}`);
     }
   }
