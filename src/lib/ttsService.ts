@@ -5,11 +5,12 @@ let unlocked=false;
 function loadVoices() {
   const voices=window.speechSynthesis?.getVoices()||[];
   if(voice)return;
-  voice=voices.find(v=>v.lang==='es-ES'&&v.name.toLowerCase().includes('female')) || voices.find(v=>v.lang==='es-ES') || null;
+  const lang=(v:SpeechSynthesisVoice)=>v.lang.replace(/_/g,'-').toLowerCase();
+  voice=voices.find(v=>lang(v)==='es-es'&&v.name.toLowerCase().includes('female')) || voices.find(v=>lang(v)==='es-es') || voices.find(v=>/^es(?:-|$)/.test(lang(v))) || null;
 }
 export function initTTSSystem(){loadVoices();window.speechSynthesis?.addEventListener('voiceschanged',loadVoices);}
 export async function unlockTTS(){loadVoices();unlocked=true;return true;}
-export function isTTSReady(){return !!voice;}
+export function isTTSReady(){return typeof window!=='undefined' && !!window.speechSynthesis && typeof SpeechSynthesisUtterance!=='undefined';}
 export function getTTSDebugInfo(){return {available:isTTSReady(),voicesLoaded:!!voice,ttsUnlocked:unlocked,spanishVoice:voice?.name||null,totalVoices:window.speechSynthesis?.getVoices().length||0};}
 export function stopTTS(){generation++;window.speechSynthesis?.cancel();cancelNeuralSpeech();}
 type Options={onStart?:()=>void;volume?:number;prepared?:Promise<AudioBuffer>;onDuration?:(seconds:number,method:'audio-buffer'|'native-clock')=>void};
@@ -21,9 +22,10 @@ export function speakAd(script:string,onEnd?:()=>void,onError?:(error:string)=>v
   const neural=async()=>{try{const buffer=await(options.prepared||prepareSpeech(script));if(current!==generation)return;await playPreparedSpeech(buffer,options.volume??1,start);end(buffer.duration);}catch(e){error(e);}};
   // Prefer locally prepared voice when available; native voice is a fallback during first download.
 
-  if(!voice||!window.speechSynthesis){error(new Error('Voz femenina aún en preparación'));return;}
+  loadVoices();
+  if(!isTTSReady()){error(new Error('Síntesis de voz no disponible en este navegador'));return;}
   const utterance=new SpeechSynthesisUtterance(script);
-  utterance.voice=voice;utterance.lang='es-ES';utterance.rate=1;utterance.pitch=1;utterance.volume=options.volume??1;
+  if(voice)utterance.voice=voice;utterance.lang=voice?.lang.replace(/_/g,'-')||'es-ES';utterance.rate=1;utterance.pitch=1;utterance.volume=options.volume??1;
   let timer: ReturnType<typeof setTimeout>;
   utterance.onstart=()=>{clearTimeout(timer);start();};
   utterance.onend=()=>{clearTimeout(timer);if(started)end();else error('La voz no llegó a comenzar');};

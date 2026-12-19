@@ -33,7 +33,7 @@ import { poeticCredit } from './lib/poeticCredits';
 import { initTTS, speak, speakStationID, stopSpeaking, isTTSAvailable } from './lib/tts';
 import { initTTSSystem, unlockTTS, speakAd, speakBulletin, stopTTS, isTTSReady, type BulletinProgress } from './lib/ttsService';
 import { adScheduler } from './lib/adScheduler';
-import { AD_INTERVAL_SECONDS, AD_SPOT_DURATION_MS, AD_SPOT_WATCHDOG_MS, isCommercialHours, isAdDue } from './lib/adTiming';
+import { AD_FIRST_SPOT_SECONDS, AD_RETRY_SECONDS, nextAdDelay, AD_SPOT_DURATION_MS, AD_SPOT_WATCHDOG_MS, isCommercialHours, isAdDue } from './lib/adTiming';
 import { useRadioStore } from './store/useRadioStore';
 import { logSystem, logTrack, logTTS, logError, logQueue } from './lib/logger';
 import { saveCatalog, loadCatalog, saveRadioState, loadRadioState } from './lib/persistence';
@@ -110,6 +110,7 @@ function App() {
   const catalogRef = useRef<AudiusTrack[]>([]);
   const albumsRef = useRef<Album[]>([]);
   const adMusicSecondsRef = useRef(0);
+  const nextAdDelayRef = useRef(AD_FIRST_SPOT_SECONDS);
   const lastMusicPositionRef = useRef(0);
   const startedRef = useRef(false);
   const adActiveRef = useRef(false);
@@ -267,10 +268,10 @@ function App() {
     const state = useRadioStore.getState();
     const delta = audio.currentTime - lastMusicPositionRef.current;
     lastMusicPositionRef.current = audio.currentTime;
-    if (!isCommercialHours()) adMusicSecondsRef.current = 0;
+    if (!isCommercialHours()) { adMusicSecondsRef.current = 0; nextAdDelayRef.current = AD_FIRST_SPOT_SECONDS; }
     else if (!adActiveRef.current && !newsActiveRef.current && !audio.paused && !audio.seeking &&
         state.adsEnabled && !state.isMuted && Number.isFinite(delta) && delta > 0 && delta <= 8) {
-      adMusicSecondsRef.current = Math.min(AD_INTERVAL_SECONDS, adMusicSecondsRef.current + delta);
+      adMusicSecondsRef.current = Math.min(nextAdDelayRef.current, adMusicSecondsRef.current + delta);
     }
     if (!isTTSReady()) return;
     if (newsPendingRef.current && newsSlotRef.current === Math.floor(Date.now()/NEWS_INTERVAL_MS) && Date.now()%NEWS_INTERVAL_MS < 5000 && emittedSlotRef.current !== newsSlotRef.current && !adActiveRef.current && !newsActiveRef.current && ttsEnabledRef.current && !state.isMuted) {
@@ -296,19 +297,20 @@ function App() {
       return;
     }
     if (!audio || !state.currentTrack || audio.seeking || audio.readyState < 2 ||
-        !isAdDue(adMusicSecondsRef.current, AD_INTERVAL_SECONDS, !audio.paused, adActiveRef.current || newsActiveRef.current, state.adsEnabled && !state.isMuted && isCommercialHours())) return;
+        !isAdDue(adMusicSecondsRef.current, nextAdDelayRef.current, !audio.paused, adActiveRef.current || newsActiveRef.current, state.adsEnabled && !state.isMuted && isCommercialHours())) return;
 
     // El siguiente disparo requiere otros tres minutos de música real, incluso entre pistas.
     // Nunca se insertan varias cuñas simultáneas ni anuncios de cola.
     adMusicSecondsRef.current = 0;
     const advertiser = adScheduler.selectNextAd();
-    if (!advertiser) return;
+    if (!advertiser) { nextAdDelayRef.current = AD_RETRY_SECONDS; return; }
 
     const generation = ++adGenerationRef.current;
     adActiveRef.current = true;
     state.setCurrentAd(advertiser);
     state.setIsPlayingAd(true);
     logSystem(`Preparando cuña: ${advertiser.name}`);
+    let voiceStarted = false;
 
     const finish = () => {
       if (!adActiveRef.current || adGenerationRef.current !== generation) return;
@@ -323,6 +325,7 @@ function App() {
       latest.setIsPlayingAd(false);
       latest.setCurrentAd(null);
       adMusicSecondsRef.current = 0;
+      nextAdDelayRef.current = nextAdDelay(voiceStarted);
       updateMusicVolume();
       logSystem('Cuña terminada: volumen musical restaurado sin interrupción');
     };
@@ -362,7 +365,7 @@ function App() {
         voiceFinished = true;
         finish(); // Si la voz falla, no dejar la música atenuada.
       },
-      {volume: state.volume, onStart: () => { if(adActiveRef.current && adGenerationRef.current === generation) { duckActiveRef.current = true; adScheduler.recordAdStarted(advertiser); useRadioStore.getState().incrementAdPlayCount(); logSystem('Cuña audible iniciada: '+advertiser.name); updateMusicVolume(); } }}
+      {volume: state.volume, onStart: () => { if(adActiveRef.current && adGenerationRef.current === generation && !voiceStarted) { voiceStarted = true; duckActiveRef.current = true; adScheduler.recordAdStarted(advertiser); useRadioStore.getState().incrementAdPlayCount(); logSystem('Cuña audible iniciada: '+advertiser.name); updateMusicVolume(); } }}
     );
   };
 
@@ -382,7 +385,6 @@ function App() {
       if (!newsActiveRef.current) return;
       newsActiveRef.current = false; duckActiveRef.current = false; newsStopRef.current = null;
       setNewsPlaying(false);setNewsOnAir(false); updateMusicVolume();
-      adMusicSecondsRef.current = 0;
       setNewsStatus(!ok ? 'Locución interrumpida; música restaurada' : seconds >= NEWS_MIN_SECONDS ? 'Emitido · '+Math.floor(seconds/60)+' min '+seconds%60+' s' : 'Edición breve · '+Math.floor(seconds/60)+' min '+seconds%60+' s; no se añade relleno');
     };
     const stop = speakBulletin(script, () => { if(newsActiveRef.current){duckActiveRef.current=true;setNewsOnAir(true);setNewsStatus('Informativo en antena');updateMusicVolume();} }, finish, state.volume, () => { if(newsActiveRef.current){duckActiveRef.current=false;setNewsOnAir(false);setNewsStatus('Preparando el siguiente bloque de voz · la música continúa');updateMusicVolume();} }, progress => {if(newsActiveRef.current)setNewsProgress(progress);});
