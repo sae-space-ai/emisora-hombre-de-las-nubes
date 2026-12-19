@@ -16,15 +16,21 @@ const runTs = (source, requireFn = () => { throw Error('Dependencia imprevista')
   });
   return module.exports;
 };
-const { nextAdMark, isAdDue, AD_INTERVAL_SECONDS, AD_SPOT_DURATION_MS, isCommercialHours } = runTs(timing);
-assert.equal(AD_INTERVAL_SECONDS, 180);
+const timingExports = runTs(timing);
+const { nextAdMark, isAdDue, AD_INTERVAL_SECONDS, AD_FIRST_SPOT_SECONDS, AD_RETRY_SECONDS, nextAdDelay, AD_SPOT_DURATION_MS, isCommercialHours } = timingExports;
+assert.equal(AD_INTERVAL_SECONDS, 20);
+assert.equal(AD_FIRST_SPOT_SECONDS, 20);
+assert.equal(nextAdDelay(true), 20);
+assert.equal(nextAdDelay(false), AD_RETRY_SECONDS);
+assert.equal(isAdDue(19.99, AD_INTERVAL_SECONDS, true, false, true), false);
+assert.equal(isAdDue(20, AD_INTERVAL_SECONDS, true, false, true), true);
 assert.equal(isCommercialHours(new Date("2026-12-19T07:00:00Z")),true);
 assert.equal(isCommercialHours(new Date("2026-12-19T19:00:00Z")),false);
 assert.equal(isCommercialHours(new Date("2026-07-01T06:00:00Z")),true);
 assert.equal(AD_SPOT_DURATION_MS, 15000);
 const timingSource = read('src/lib/adTiming.ts');
 assert.match(timingSource, /AD_SPOT_WATCHDOG_MS = 60_000/);
-for (const [time, next] of [[0,180],[179.99,180],[180,360],[180.2,360],[359.9,360],[360,540]]) {
+for (const [time, next] of [[0,20],[19.99,20],[20,40],[20.2,40],[39.9,40],[40,60]]) {
   assert.equal(nextAdMark(time), next, 'Umbral ' + time);
 }
 assert.equal(isAdDue(9.99,10,true,false,true),false);
@@ -52,6 +58,7 @@ assert.ok(documented.every(a=>a.adScript.trim().split(/\s+/).length >= 43), 'Cu�
 assert.equal(new Set(advertisers.map(a=>a.id)).size, advertisers.length, 'Nombres únicos');
 const schedulerSource = read('src/lib/adScheduler.ts');
 const { adScheduler } = runTs(schedulerSource, path => {
+  if (path === './adTiming') return timingExports;
   assert.equal(path, '../data/advertisers.json');
   return catalog;
 });
@@ -72,7 +79,7 @@ assert.ok(appSource.includes('onTime: handleMusicTimeUpdate'));
 assert.ok(!appSource.includes('await unlockTTS()'), 'No bloquear inicio por TTS');
 assert.ok(appSource.includes('minimumReached && voiceFinished'), 'Esperar mínimo y final de voz');
 assert.ok(appSource.includes('AD_SPOT_WATCHDOG_MS'), 'Fail-safe de síntesis');
-console.log('PASS: música 180 s + cuña >= 15 s sin recortes + '+advertisers.length+' anunciantes + rotación');
+console.log('PASS: música 20 s + cuña >= 15 s sin recortes + '+advertisers.length+' anunciantes + rotación');
 const statuses=new Set(['direccion_documentada','calle_documentada','revision_pendiente']);
 assert.ok(catalog.filter(a=>a.locationStatus).every(a=>statuses.has(a.locationStatus)&&a.locationCheckedAt==='2026-12-11'&&a.locationEvidence));
 for(const a of catalog.filter(a=>a.locationStatus)) {
@@ -92,7 +99,7 @@ console.log('PASS: dirección locutada y estado documental de todas las reseñas
 // Pruebas de persistencia, prioridad temporal, variedad y fallos de almacenamiento.
 const memory = new Map();
 const localStorage = {getItem: k => memory.get(k) ?? null, setItem: (k,v) => memory.set(k,v)};
-const { AdScheduler, sectorOf } = runTs(schedulerSource, () => catalog, {localStorage});
+const { AdScheduler, sectorOf } = runTs(schedulerSource, path => path === './adTiming' ? timingExports : catalog, {localStorage});
 const fresh = () => new AdScheduler();
 let rotation = fresh();
 const newIds = new Set(catalog.slice(-10).map(a => a.id));
@@ -117,7 +124,7 @@ const secondCycle = Array.from({length:115},()=>fresh().getNextAd());
 assert.equal(new Set(secondCycle.map(a=>a.id)).size,115);
 assert.notEqual(firstCycle.at(-1).id,secondCycle[0].id);
 assert.equal(JSON.parse([...memory.values()][0]).completedFirstCycle,true);
-const offline = runTs(schedulerSource, () => catalog, {localStorage: {getItem(){throw Error('denied')},setItem(){throw Error('denied')}}}).adScheduler;
+const offline = runTs(schedulerSource, path => path === './adTiming' ? timingExports : catalog, {localStorage: {getItem(){throw Error('denied')},setItem(){throw Error('denied')}}}).adScheduler;
 assert.equal(new Set(Array.from({length:115},()=>offline.getNextAd().id)).size,115);
 assert.match(appSource,/adScheduler.recordAdStarted\(advertiser\)/);
 assert.match(appSource,/lastMusicPositionRef.current = audio.currentTime/);

@@ -33,7 +33,7 @@ import { poeticCredit } from './lib/poeticCredits';
 import { initTTS, speak, speakStationID, stopSpeaking, isTTSAvailable } from './lib/tts';
 import { initTTSSystem, unlockTTS, speakAd, speakBulletin, stopTTS, isTTSReady, type BulletinProgress } from './lib/ttsService';
 import { adScheduler } from './lib/adScheduler';
-import { AD_FIRST_SPOT_SECONDS, AD_RETRY_SECONDS, nextAdDelay, AD_SPOT_DURATION_MS, AD_SPOT_WATCHDOG_MS, isCommercialHours, isAdDue } from './lib/adTiming';
+import { AD_INTERVAL_SECONDS, AD_FIRST_SPOT_SECONDS, AD_RETRY_SECONDS, nextAdDelay, AD_SPOT_DURATION_MS, AD_SPOT_WATCHDOG_MS, isCommercialHours, isAdDue } from './lib/adTiming';
 import { useRadioStore } from './store/useRadioStore';
 import { logSystem, logTrack, logTTS, logError, logQueue } from './lib/logger';
 import { saveCatalog, loadCatalog, saveRadioState, loadRadioState } from './lib/persistence';
@@ -255,7 +255,7 @@ function App() {
     engineRef.current?.setVolume(state.isMuted ? 0 : state.volume, duckActiveRef.current);
   };
   // ========================================================================
-  // UNA CUÑA DE AL MENOS 15 SEGUNDOS CADA 3 MINUTOS DE MÚSICA REAL
+  // UNA CUÑA DE AL MENOS 15 SEGUNDOS CADA 20 SEGUNDOS DE MÚSICA REAL
   // ========================================================================
   const syncMusicClock = (audio: HTMLAudioElement) => {
     const state=useRadioStore.getState();
@@ -299,7 +299,7 @@ function App() {
     if (!audio || !state.currentTrack || audio.seeking || audio.readyState < 2 ||
         !isAdDue(adMusicSecondsRef.current, nextAdDelayRef.current, !audio.paused, adActiveRef.current || newsActiveRef.current, state.adsEnabled && !state.isMuted && isCommercialHours())) return;
 
-    // El siguiente disparo requiere otros tres minutos de música real, incluso entre pistas.
+    // El siguiente disparo requiere otros veinte segundos de música real, incluso entre pistas.
     // Nunca se insertan varias cuñas simultáneas ni anuncios de cola.
     adMusicSecondsRef.current = 0;
     const advertiser = adScheduler.selectNextAd();
@@ -688,7 +688,7 @@ function App() {
                   </div>
                   <div className="flex justify-between text-[10px]">
                     <span className="text-white/30">Intervalo</span>
-                    <span className="text-white/50 font-mono">cada 3 min de música · 08–20 h · cuña ≥15 s</span>
+                    <span className="text-white/50 font-mono">cada {AD_INTERVAL_SECONDS} s de música · 08–20 h · cuña ≥15 s</span>
                   </div>
                 </div>
               </div>

@@ -2,8 +2,8 @@
  * Reglas puras del intercalado. Medimos solo segundos REALES de canción,
  * nunca tiempo de pared o segundos transcurridos durante la cuña.
  */
-export const AD_INTERVAL_SECONDS = 180;
-export const AD_FIRST_SPOT_SECONDS = 10;
+export const AD_INTERVAL_SECONDS = 20;
+export const AD_FIRST_SPOT_SECONDS = AD_INTERVAL_SECONDS;
 export const AD_RETRY_SECONDS = 15;
 export const nextAdDelay = (started: boolean) => started ? AD_INTERVAL_SECONDS : AD_RETRY_SECONDS;
 export const AD_SPOT_DURATION_MS = 15_000; // Mínimo garantizado del bloque publicitario

@@ -4,10 +4,11 @@
  */
 
 import advertisersData from '../data/advertisers.json';
+import { AD_INTERVAL_SECONDS } from './adTiming';
 
 // Configuración hardcoded (antes venía de adConfig.json)
 const AD_CONFIG = {
-  adIntervalSeconds: 180,
+  adIntervalSeconds: AD_INTERVAL_SECONDS,
   adMinDurationSeconds: 15,
   adMaxDurationSeconds: 60,
   enableDucking: true,
