@@ -9,7 +9,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { ContinuousAudio, readMusicClock } from './lib/continuousAudio';
 import { getStreamUrl } from './lib/audius';
-import { buildLocalBulletin, NEWS_INTERVAL_MS, NEWS_MIN_SECONDS, type NewsItem } from './lib/newsEditorial';
+import { buildLocalBulletin, NEWS_INTERVAL_MS, NEWS_MIN_SECONDS, NEWS_RECOVERY_MS, currentNewsSlot, newsSlotDue, newsFetchSlot, newsReservesVoice, type NewsItem } from './lib/newsEditorial';
 type Bulletin = ReturnType<typeof buildLocalBulletin>;
 type SourceHealth = {source: string; platform: string; status: string; count: number};
 import {
@@ -33,7 +33,7 @@ import { poeticCredit } from './lib/poeticCredits';
 import { initTTS, speak, speakStationID, stopSpeaking, isTTSAvailable } from './lib/tts';
 import { initTTSSystem, unlockTTS, speakAd, speakBulletin, stopTTS, isTTSReady, type BulletinProgress } from './lib/ttsService';
 import { adScheduler } from './lib/adScheduler';
-import { AD_INTERVAL_SECONDS, AD_FIRST_SPOT_SECONDS, AD_RETRY_SECONDS, nextAdDelay, AD_SPOT_DURATION_MS, AD_SPOT_WATCHDOG_MS, isCommercialHours, isAdDue } from './lib/adTiming';
+import { AD_INTERVAL_SECONDS, AD_FIRST_SPOT_SECONDS, AD_RETRY_SECONDS, nextAdDelay, accumulateMusicSeconds, AD_SPOT_DURATION_MS, AD_SPOT_WATCHDOG_MS, isCommercialHours, isAdDue } from './lib/adTiming';
 import { useRadioStore } from './store/useRadioStore';
 import { logSystem, logTrack, logTTS, logError, logQueue } from './lib/logger';
 import { saveCatalog, loadCatalog, saveRadioState, loadRadioState } from './lib/persistence';
@@ -96,6 +96,7 @@ function App() {
   const newsPendingRef = useRef<Bulletin | null>(null);
   const newsSlotRef = useRef(-1);
   const emittedSlotRef = useRef(-1);
+  const newsRetryAtRef = useRef(0);
   const newsStopRef = useRef<(() => void) | null>(null);
   const adStopRef = useRef<(() => void) | null>(null);
   const [news, setNews] = useState<Bulletin | null>(null);
@@ -112,6 +113,7 @@ function App() {
   const adMusicSecondsRef = useRef(0);
   const nextAdDelayRef = useRef(AD_FIRST_SPOT_SECONDS);
   const lastMusicPositionRef = useRef(0);
+  const lastMusicSampleRef = useRef(performance.now());
   const startedRef = useRef(false);
   const adActiveRef = useRef(false);
   const adTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -267,17 +269,17 @@ function App() {
     syncMusicClock(audio);
     const state = useRadioStore.getState();
     const delta = audio.currentTime - lastMusicPositionRef.current;
+    const sampledAt = performance.now();
+    const elapsed = Math.max(0, (sampledAt-lastMusicSampleRef.current)/1000);
+    lastMusicSampleRef.current = sampledAt;
     lastMusicPositionRef.current = audio.currentTime;
     if (!isCommercialHours()) { adMusicSecondsRef.current = 0; nextAdDelayRef.current = AD_FIRST_SPOT_SECONDS; }
-    else if (!adActiveRef.current && !newsActiveRef.current && !audio.paused && !audio.seeking &&
-        state.adsEnabled && !state.isMuted && Number.isFinite(delta) && delta > 0 && delta <= 8) {
-      adMusicSecondsRef.current = Math.min(nextAdDelayRef.current, adMusicSecondsRef.current + delta);
-    }
+    else adMusicSecondsRef.current = accumulateMusicSeconds(adMusicSecondsRef.current, nextAdDelayRef.current, delta, elapsed,
+      !adActiveRef.current && !newsActiveRef.current && !audio.paused && !audio.seeking &&
+      audio.readyState >= 2 && state.adsEnabled && !state.isMuted);
     if (!isTTSReady()) return;
-    if (newsPendingRef.current && newsSlotRef.current === Math.floor(Date.now()/NEWS_INTERVAL_MS) && Date.now()%NEWS_INTERVAL_MS < 5000 && emittedSlotRef.current !== newsSlotRef.current && !adActiveRef.current && !newsActiveRef.current && ttsEnabledRef.current && !state.isMuted) {
-      startNews(); return;
-    }
-    if (NEWS_INTERVAL_MS - Date.now()%NEWS_INTERVAL_MS <= AD_SPOT_WATCHDOG_MS + 5000) return;
+    if (startNews()) return;
+    if (ttsEnabledRef.current && newsReservesVoice(Date.now(), newsSlotRef.current, emittedSlotRef.current, AD_SPOT_WATCHDOG_MS + 5000)) return;
     const credit = state.currentTrack && poeticCredit(state.currentTrack.id);
     if (credit && !poetryAnnouncedRef.current && ttsEnabledRef.current && !state.isMuted && !audio.paused && !audio.seeking && audio.readyState >= 2 && !adActiveRef.current && !newsActiveRef.current && audio.currentTime >= 1) {
       poetryAnnouncedRef.current = true;
@@ -326,6 +328,8 @@ function App() {
       latest.setCurrentAd(null);
       adMusicSecondsRef.current = 0;
       nextAdDelayRef.current = nextAdDelay(voiceStarted);
+      lastMusicPositionRef.current = engineRef.current?.audio?.currentTime ?? 0;
+      lastMusicSampleRef.current = performance.now();
       updateMusicVolume();
       logSystem('Cuña terminada: volumen musical restaurado sin interrupción');
     };
@@ -369,57 +373,82 @@ function App() {
     );
   };
 
-  function startNews() {
+  function startNews(): boolean {
     const pending = newsPendingRef.current;
-    if (!pending || adActiveRef.current || newsActiveRef.current || newsSlotRef.current !== Math.floor(Date.now()/NEWS_INTERVAL_MS) || Date.now()%NEWS_INTERVAL_MS >= 5000 || emittedSlotRef.current === newsSlotRef.current) return;
-    if (!pending.sources.length) return;
+    const now = Date.now();
+    const slot = newsSlotRef.current;
+    if (!pending || adActiveRef.current || newsActiveRef.current || !newsSlotDue(now, slot, emittedSlotRef.current) || now < newsRetryAtRef.current || !isTTSReady()) return false;
     const state = useRadioStore.getState();
-    if (state.isMuted || !ttsEnabledRef.current || !state.isPlaying) return;
-    emittedSlotRef.current = newsSlotRef.current;
-    newsPendingRef.current = null;
+    if (state.isMuted || !ttsEnabledRef.current || !state.isPlaying) return false;
     newsActiveRef.current = true;
     setNewsPlaying(true);setNewsOnAir(false);setNewsProgress(null);
-    setNewsStatus('Preparando locución del informativo');
+    setNewsStatus('Preparando locución de la gaceta');
+    let voiceStarted = false;
     const script = pending.script;
     const finish = (ok: boolean, seconds: number) => {
       if (!newsActiveRef.current) return;
       newsActiveRef.current = false; duckActiveRef.current = false; newsStopRef.current = null;
+      lastMusicPositionRef.current = engineRef.current?.audio?.currentTime ?? 0;
+      lastMusicSampleRef.current = performance.now();
       setNewsPlaying(false);setNewsOnAir(false); updateMusicVolume();
-      setNewsStatus(!ok ? 'Locución interrumpida; música restaurada' : seconds >= NEWS_MIN_SECONDS ? 'Emitido · '+Math.floor(seconds/60)+' min '+seconds%60+' s' : 'Edición breve · '+Math.floor(seconds/60)+' min '+seconds%60+' s; no se añade relleno');
+      if (!voiceStarted && !ok) {
+        newsRetryAtRef.current = Date.now()+10000;
+        setNewsStatus('La voz no ha comenzado · nuevo intento en 10 s');
+      } else setNewsStatus(!ok ? 'Locución interrumpida; música restaurada' : seconds >= NEWS_MIN_SECONDS ? 'Emitido · '+Math.floor(seconds/60)+' min '+seconds%60+' s' : 'Edición breve · '+Math.floor(seconds/60)+' min '+seconds%60+' s; no se añade relleno');
     };
-    const stop = speakBulletin(script, () => { if(newsActiveRef.current){duckActiveRef.current=true;setNewsOnAir(true);setNewsStatus('Informativo en antena');updateMusicVolume();} }, finish, state.volume, () => { if(newsActiveRef.current){duckActiveRef.current=false;setNewsOnAir(false);setNewsStatus('Preparando el siguiente bloque de voz · la música continúa');updateMusicVolume();} }, progress => {if(newsActiveRef.current)setNewsProgress(progress);});
+    const stop = speakBulletin(script, () => {
+      if(newsActiveRef.current){
+        if(!voiceStarted){
+          voiceStarted=true;emittedSlotRef.current=slot;
+          if(newsSlotRef.current===slot)newsPendingRef.current=null;
+          logSystem('Gaceta iniciada: '+new Date(slot*NEWS_INTERVAL_MS).toLocaleTimeString('es-ES',{timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit'}));
+        }
+        duckActiveRef.current=true;setNewsOnAir(true);setNewsStatus('Gaceta en antena');updateMusicVolume();
+      }
+    }, finish, state.volume, () => {if(newsActiveRef.current){duckActiveRef.current=false;setNewsOnAir(false);setNewsStatus('Preparando el siguiente bloque de voz · la música continúa');updateMusicVolume();}}, progress => {if(newsActiveRef.current)setNewsProgress(progress);});
     if(newsActiveRef.current) newsStopRef.current = stop;
+    return true;
   }
   useEffect(() => {
-    let lastSlot = -1; let retryAfter = 0; let busy = false; let disposed = false; let controller: AbortController | null = null;
+    let retryAfter = 0; let busy = false; let disposed = false; let controller: AbortController | null = null;
     async function tick() {
-      const now = Date.now(); const phase = now % NEWS_INTERVAL_MS;
-      if (phase < NEWS_INTERVAL_MS - 90000) return;
-      const slot = Math.floor(now/NEWS_INTERVAL_MS)+1;
-      if(busy || lastSlot===slot || Date.now()<retryAfter) return;
+      if(disposed)return;
+      startNews();
+      const now = Date.now();
+      const slot = newsFetchSlot(now, newsSlotRef.current, emittedSlotRef.current);
+      if(slot===null || busy || now<retryAfter)return;
       busy=true;controller=new AbortController();const timeout=setTimeout(()=>controller?.abort(),25000);
       try {
         const response=await fetch('/api/news',{signal:controller.signal,cache:'no-store'});
         if(!response.ok)throw Error('HTTP '+response.status);
         const payload = await response.json() as {items:NewsItem[];sources:SourceHealth[]};
-        if(disposed || Math.floor(Date.now()/NEWS_INTERVAL_MS)>=slot)return;
+        const arrived=Date.now();
+        if(disposed || arrived >= slot*NEWS_INTERVAL_MS+NEWS_RECOVERY_MS || currentNewsSlot(arrived)>slot)return;
         if(!payload.sources.some(x=>x.status==='ok'))throw Error('Fuentes temporalmente inaccesibles');
-        lastSlot=slot;retryAfter=0;
-        const bulletin=buildLocalBulletin(payload.items,slot*NEWS_INTERVAL_MS,145);
+        // If a fetch spans the scheduled instant, use facts actually available at arrival.
+        const bulletin=buildLocalBulletin(payload.items,Math.max(arrived,slot*NEWS_INTERVAL_MS),145);
+        retryAfter=0;newsRetryAtRef.current=0;
         setNews(bulletin);setNewsSources(payload.sources);
-        newsSlotRef.current = slot;
-        newsPendingRef.current = bulletin.sources.length && ttsEnabledRef.current ? bulletin : null;
-        if(!newsActiveRef.current)setNewsStatus(bulletin.status==='empty'?'No hay noticias locales de hoy verificables':bulletin.meetsMinimum?'Informativo preparado para emisión':'Edición breve: fuentes insuficientes para cinco minutos');
-      } catch { if(!disposed){retryAfter=Date.now()+30000;setNewsStatus('Fuentes temporalmente no disponibles · nuevo intento en 30 s');} }
+        newsSlotRef.current=slot;
+        newsPendingRef.current=bulletin;
+        if(!newsActiveRef.current)setNewsStatus(bulletin.status==='empty'?'Edición breve: sin nuevas noticias locales verificables':bulletin.meetsMinimum?'Informativo preparado para emisión':'Edición breve: fuentes insuficientes para cinco minutos');
+        startNews();
+      } catch {
+        if(!disposed){retryAfter=Date.now()+10000;if(!newsActiveRef.current)setNewsStatus('Fuentes temporalmente no disponibles · nuevo intento en 10 s');}
+      }
       finally{clearTimeout(timeout);busy=false;}
     }
     void tick();
-    const timer=setInterval(()=>void tick(),3000);
-    return ()=>{disposed=true;clearInterval(timer);controller?.abort();newsPendingRef.current=null;newsStopRef.current?.();};
+    const timer=setInterval(()=>void tick(),1000);
+    const wake=()=>void tick();
+    document.addEventListener('visibilitychange',wake);
+    window.addEventListener('focus',wake);
+    return ()=>{disposed=true;clearInterval(timer);document.removeEventListener('visibilitychange',wake);window.removeEventListener('focus',wake);controller?.abort();newsPendingRef.current=null;newsStopRef.current?.();};
   },[]);
   useEffect(() => {
-    if(!ttsEnabled){newsPendingRef.current=null;newsStopRef.current?.();}
+    if(!ttsEnabled)newsStopRef.current?.();
     if(store.isMuted){newsStopRef.current?.();adStopRef.current?.();}
+    else if(ttsEnabled)startNews();
   },[ttsEnabled,store.isMuted]);
   // The deck owns playback state, recovery, and preloading.
   useEffect(() => {
@@ -428,6 +457,7 @@ function App() {
       onTrack: track => {
         audioRef.current = engine.audio;
         lastMusicPositionRef.current = engine.audio?.currentTime ?? 0;
+        lastMusicSampleRef.current = performance.now();
         poetryAnnouncedRef.current = false;
         const state = useRadioStore.getState();
         const item = state.queue[state.currentIndex];
@@ -439,11 +469,12 @@ function App() {
       onAutoplayBlocked: () => logSystem('Reproducción automática limitada por el navegador; emisora disponible ONLINE'),
       onError: message => { const state = useRadioStore.getState(); state.incrementErrorCount(); state.setError(message); },
       onTime: handleMusicTimeUpdate,
-      onSeek: audio => { syncMusicClock(audio); lastMusicPositionRef.current = audio.currentTime; },
+      onSeek: audio => { syncMusicClock(audio); lastMusicPositionRef.current = audio.currentTime; lastMusicSampleRef.current = performance.now(); },
     });
     engineRef.current = engine;
     updateMusicVolume();
-    return () => {engine.dispose(); engineRef.current = null; audioRef.current = null;};
+    const cadence=setInterval(()=>{const audio=engine.audio;if(audio)handleMusicTimeUpdate(audio);},500);
+    return () => {clearInterval(cadence);engine.dispose(); engineRef.current = null; audioRef.current = null;};
   }, []);
   useEffect(() => { updateMusicVolume(); }, [store.volume, store.isMuted]);
   // ========================================================================
@@ -593,7 +624,7 @@ function App() {
               <ScheduleDisplay />
               <Fonoteca tracks={catalog} />
               <section className="bg-white/[0.03] rounded-2xl border border-white/10 p-5 space-y-3" aria-label="Informativo local">
-                <div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">Informativo · Utrera y comarca</h2><span className={'text-xs rounded-full px-3 py-1 '+(newsOnAir?'bg-red-600':'bg-white/10')}>{newsOnAir?'EN ANTENA':newsPlaying?'PREPARANDO':'Cada 15 min'}</span></div>
+                <div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">Gaceta de noticias · Utrera y comarca</h2><span className={'text-xs rounded-full px-3 py-1 '+(newsOnAir?'bg-red-600':'bg-white/10')}>{newsOnAir?'EN ANTENA':newsPlaying?'PREPARANDO':'Cada 15 min'}</span></div>
                 <p className="text-sm text-purple-200" aria-live="polite">{newsStatus}</p><p className="text-xs text-white/60" aria-live="polite">{voiceStatusText}</p><p className="text-xs text-white/40">Locución única de la emisora</p>
                 {newsProgress && <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3"><p className="text-xs text-purple-200">Locución completada: {Math.floor(newsProgress.seconds/60)} min {newsProgress.seconds%60} s · {newsProgress.completed}/{newsProgress.total} bloques</p><div className="h-1.5 bg-white/10 rounded-full mt-2 overflow-hidden" role="progressbar" aria-label="Bloques de voz completados" aria-valuemin={0} aria-valuemax={newsProgress.total} aria-valuenow={newsProgress.completed}><div className="h-full bg-emerald-400 rounded-full transition-all" style={{width:100*newsProgress.completed/newsProgress.total+'%'}}/></div><p className="text-[11px] text-white/50 mt-1">{newsProgress.method==='audio-buffer'?'Duración medida del audio generado y reproducido':'Duración medida de los bloques de voz terminados'}</p></div>}
                 {news && <p className="text-xs text-white/50">{news.sources.length} noticias de hoy · {Math.floor(news.estimatedSeconds/60)} min {news.estimatedSeconds%60} s estimados · zona horaria de Madrid</p>}

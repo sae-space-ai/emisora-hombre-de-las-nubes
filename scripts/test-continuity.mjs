@@ -75,3 +75,26 @@ let watchdogIndex=0,watchdogErrors=0;const wdDecks=[],wdHeard=[];
 const watchdog=new clockModule.exports.ContinuousAudio({peek:()=>tracks[watchdogIndex]??null,take:()=>tracks[watchdogIndex++]??null,onTrack:t=>wdHeard.push(t.id),onPlaying:()=>{},onError:()=>watchdogErrors++,onTime:()=>{},onSeek:()=>{}},()=>{const d=new MockAudio();wdDecks.push(d);return d;});
 watchdog.start();advanceClock(7000);wdDecks[0].currentTime=4;wdDecks[0].dispatchEvent(new Event('timeupdate'));advanceClock(7000);assert.equal(watchdogErrors,0);advanceClock(1100);assert.equal(watchdogErrors,1);assert.deepEqual(wdHeard,['a','b']);watchdog.dispose();assert.equal(fakeTimers.size,0);
 console.log('PASS: music clock watchdog detects silent stalls, resets on real progress, recovers once');
+
+const { NEWS_INTERVAL_MS, NEWS_RECOVERY_MS, currentNewsSlot, newsSlotDue, newsFetchSlot, newsReservesVoice } = editorialModule.exports;
+const quarter=Date.parse('2026-12-19T10:15:00Z'); // 11:15 Madrid
+const slot=currentNewsSlot(quarter);
+assert.equal(newsFetchSlot(quarter-90000,-1,-1),slot,'Prefetch');
+assert.equal(newsFetchSlot(quarter+12000,-1,-1),slot,'Cold start after :15');
+assert.equal(newsFetchSlot(quarter+85000,-1,-1),slot,'Late API recovery');
+assert.equal(newsFetchSlot(quarter+12000,slot,-1),null,'No duplicate fetch');
+assert.equal(newsSlotDue(quarter-1,slot,-1),false);
+assert.equal(newsSlotDue(quarter,slot,-1),true);
+assert.equal(newsSlotDue(quarter+60000,slot,-1),true,'Late voice not lost');
+assert.equal(newsSlotDue(quarter+NEWS_RECOVERY_MS,slot,-1),false);
+assert.equal(newsSlotDue(quarter+60000,slot,slot),false,'No duplicate on-air');
+assert.equal(newsReservesVoice(quarter-64000,slot,-1,65000),true);
+assert.equal(newsReservesVoice(quarter+120000,slot,-1,65000),true);
+assert.equal(newsReservesVoice(quarter+120000,slot,slot,65000),false);
+assert.equal(newsReservesVoice(quarter+NEWS_RECOVERY_MS,slot,-1,65000),false);
+assert.match(buildLocalBulletin([],quarter).script,/no hemos encontrado nuevas noticias locales/);
+const app=fs.readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');
+assert.match(app,/setInterval\(\(\)=>void tick\(\),1000\)/);
+assert.match(app,/emittedSlotRef.current=slot/);
+assert.match(app,/setInterval\(\(\)=>\{const audio=engine.audio;if\(audio\)handleMusicTimeUpdate\(audio\);\},500\)/);
+console.log('PASS: :15 recovery, prefetch, late response, no duplicate, priority, independent news and ad clocks');

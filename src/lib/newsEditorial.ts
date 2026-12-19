@@ -1,6 +1,25 @@
 export type AgendaDetail = {day:string;time:string;label:string;from:boolean;source?:string;url?:string};
 export type NewsItem = { title: string; summary: string; source: string; url: string; publishedAt: string; municipality: string; platform: 'web' | 'youtube' | 'facebook'; verified: boolean; storyId: string; relatedSources?: {source:string;url:string;platform:string}[]; agenda?:AgendaDetail[] };
 export const NEWS_INTERVAL_MS = 15 * 60 * 1000;
+export const NEWS_PREFETCH_MS = 90_000;
+export const NEWS_RECOVERY_MS = 300_000;
+export const currentNewsSlot = (now: number) => Math.floor(now / NEWS_INTERVAL_MS);
+export function newsSlotDue(now: number, preparedSlot: number, emittedSlot: number): boolean {
+  return preparedSlot === currentNewsSlot(now) && preparedSlot !== emittedSlot &&
+    now % NEWS_INTERVAL_MS < NEWS_RECOVERY_MS;
+}
+export function newsFetchSlot(now: number, preparedSlot: number, emittedSlot: number): number | null {
+  const slot = currentNewsSlot(now);
+  const phase = now % NEWS_INTERVAL_MS;
+  if (phase < NEWS_RECOVERY_MS && preparedSlot !== slot && emittedSlot !== slot) return slot;
+  if (phase >= NEWS_INTERVAL_MS - NEWS_PREFETCH_MS && preparedSlot !== slot+1 && emittedSlot !== slot+1) return slot+1;
+  return null;
+}
+export function newsReservesVoice(now: number, preparedSlot: number, emittedSlot: number, guardMs: number): boolean {
+  const phase = now % NEWS_INTERVAL_MS;
+  return phase >= NEWS_INTERVAL_MS - guardMs ||
+    (currentNewsSlot(now) !== emittedSlot && (phase < 60_000 || newsSlotDue(now, preparedSlot, emittedSlot)));
+}
 export const NEWS_MIN_SECONDS = 300;
 export const NEWS_TARGET_SECONDS = 330;
 const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
@@ -53,7 +72,7 @@ export function buildLocalBulletin(items: NewsItem[], now = Date.now(), wordsPer
     seen.add(key); return true;
   });
   const date=new Intl.DateTimeFormat('es-ES',{timeZone:'Europe/Madrid',day:'numeric',month:'long',year:'numeric'}).format(now);
-  const script = ['Radio El Hombre de las Nubes. Boletín de Utrera, '+date+'. ', ...selected.map((item,index)=> (day(Date.parse(item.publishedAt))===day(now)?"":"Agenda anticipada. Fuente: "+item.source+". Publicado el "+new Intl.DateTimeFormat("es-ES",{timeZone:"Europe/Madrid",dateStyle:"long"}).format(Date.parse(item.publishedAt))+". ")+((day(Date.parse(item.publishedAt))===day(now)||futureHeadline(item,now))?narrateStory(item,index):upcomingAgenda(item,now).map(e=>e.day+", "+e.time+", "+e.label+".").join(" "))), 'Hasta aquí nuestro informativo. Las fuentes permanecen disponibles para su lectura y comprobación. Continuamos con música.'].join('\n\n');
+  const script = ['Radio El Hombre de las Nubes. Boletín de Utrera, '+date+'. ', ...(selected.length ? [] : ['En las fuentes consultadas no hemos encontrado nuevas noticias locales que cumplan los criterios de verificación para esta edición. Volveremos a actualizar la información en el próximo cuarto de hora.']), ...selected.map((item,index)=> (day(Date.parse(item.publishedAt))===day(now)?"":"Agenda anticipada. Fuente: "+item.source+". Publicado el "+new Intl.DateTimeFormat("es-ES",{timeZone:"Europe/Madrid",dateStyle:"long"}).format(Date.parse(item.publishedAt))+". ")+((day(Date.parse(item.publishedAt))===day(now)||futureHeadline(item,now))?narrateStory(item,index):upcomingAgenda(item,now).map(e=>e.day+", "+e.time+", "+e.label+".").join(" "))), 'Hasta aquí nuestro informativo. Las fuentes permanecen disponibles para su lectura y comprobación. Continuamos con música.'].join('\n\n');
   const estimatedSeconds = Math.ceil(script.trim().split(/\s+/).length * 60 / wordsPerMinute);
   return {script, sources:selected, estimatedSeconds, meetsMinimum:estimatedSeconds >= NEWS_MIN_SECONDS, status: selected.length === 0 ? 'empty' : estimatedSeconds < NEWS_MIN_SECONDS ? 'insufficient' : 'ready'};
 }

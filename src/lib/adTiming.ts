@@ -9,6 +9,12 @@ export const nextAdDelay = (started: boolean) => started ? AD_INTERVAL_SECONDS :
 export const AD_SPOT_DURATION_MS = 15_000; // Mínimo garantizado del bloque publicitario
 export const AD_SPOT_WATCHDOG_MS = 60_000; // Solo para fallos del sintetizador
 
+// Accept real playback progress even when background throttling delays timeupdate.
+export function accumulateMusicSeconds(total: number, target: number, delta: number, elapsed: number, eligible: boolean): number {
+  return eligible && Number.isFinite(delta) && delta > 0 && delta <= Math.max(8, elapsed + 2)
+    ? Math.min(target, total + delta) : total;
+}
+
 export function nextAdMark(mediaSeconds: number): number {
   if (!Number.isFinite(mediaSeconds) || mediaSeconds < 0) return AD_INTERVAL_SECONDS;
   return (Math.floor(mediaSeconds / AD_INTERVAL_SECONDS) + 1) * AD_INTERVAL_SECONDS;

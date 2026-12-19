@@ -152,3 +152,12 @@ for (const file of ['src/components/RadioPlayer.tsx','src/components/LocalAdvert
   assert.match(src, /target="_blank" rel="noopener noreferrer"/);
 }
 console.log('PASS: 118 enlaces de mapa, precisión documental y apertura en nueva pestaña');
+
+const {accumulateMusicSeconds}=timingExports;
+assert.equal(accumulateMusicSeconds(0,20,19,19,true),19);
+assert.equal(accumulateMusicSeconds(19,20,1,1,true),20);
+assert.equal(accumulateMusicSeconds(19,20,1,1,false),19,'No music accrual during ads or news');
+assert.equal(accumulateMusicSeconds(10,20,50,.5,true),10,'Seek not counted');
+assert.equal(accumulateMusicSeconds(0,20,20,20,true),20,'Background timer delay accepted');
+assert.equal(accumulateMusicSeconds(0,20,25,25,true),20,'Never stack overdue ads');
+console.log('PASS: 20 seconds of actual playback, no overlapping news or spots, background timer recovery');
